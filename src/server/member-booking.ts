@@ -155,6 +155,18 @@ export async function lastsUntil(db: Pick<PrismaClient, '$queryRaw'>, appointmen
   return row?.ends ?? null;
 }
 
+/**
+ * From when on its client can't move a booking to: the end of the membership or subscription it was booked with, or of the one its
+ * members-only service asks for. Null: nothing of theirs ends by `by`. Not asked when the host wants another time.
+ */
+export async function moveEnds(db: Pick<PrismaClient, '$queryRaw'>, row: {userId: number | null; membershipUseId: number | null; clientPackageId: number | null}, service: {id: number; members?: {only: boolean} | null}, by: Date): Promise<Date | null> {
+  const ends = await Promise.all([
+    endsBefore(db, row.membershipUseId, by, row.clientPackageId),
+    row.membershipUseId || !service.members?.only ? null : lastsUntil(db, service.id, row.userId, by),
+  ]);
+  return ends.reduce((first, end) => (!first || (end && end < first) ? end : first), null);
+}
+
 /* -------------------------------- the owner's choice -------------------------------- */
 
 /**
@@ -166,7 +178,7 @@ export async function memberPlanChoices(db: Pick<PrismaClient, 'providerSettings
   const read = catalogue === 'unset' ? null : catalogue;
   const plans = !read?.ok
     ? []
-    : read.data.prices.flatMap(p => (p.interval === 'month' || p.interval === 'year' ? [{key: p.key, name: p.name, amountCents: p.amountCents, currency: p.currency, interval: p.interval, ...(p.intervalCount > 1 ? {intervalCount: p.intervalCount} : {})}] : [])).slice(0, 100);
+    : read.data.prices.flatMap(p => (p.interval === 'month' || p.interval === 'year' ? [{key: p.key, name: p.name, amountCents: p.amountCents, currency: p.currency, interval: p.interval, ...(p.intervalCount > 1 ? {intervalCount: p.intervalCount} : {}), ...(p.trialDays > 0 ? {trialDays: p.trialDays} : {})}] : [])).slice(0, 100);
   return {plans, unavailable: read?.ok ? null : catalogue === 'unset' ? 'Payments aren’t set up on this site yet.' : 'Your memberships can’t be read right now. Those already chosen stay as they are.', ownProvider: pick !== 'platform'};
 }
 

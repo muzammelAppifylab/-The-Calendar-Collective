@@ -7,7 +7,8 @@
  *   1. Candidates come from the day's hours in the appointment's timezone (its schedule's, when it
  *      links one; the caller resolves which hours apply): the date overrides
  *      for that date when there are any (closed = none), else the weekly hours of that weekday.
- *      Starts step by `slotStepMin` (default: the duration); the slot must END inside the range.
+ *      Starts step by `slotStepMin` (default: the duration); the slot must END inside the range. Hours to 24:00 go on in
+ *      those of the next date from 00:00: a slot may cross midnight, and is one of the date it starts on.
  *      On a day of a trip (`trips`) the hours are read in the trip's zone. A team service's `extra` windows are added.
  *      `startTimes: 'FIT'`: on a day something is already in the way of, only the starts that touch it, or an edge of the
  *      hours, so no gap is left that nobody can book (`fitStarts`).
@@ -39,7 +40,8 @@
 import {weekdaySpan} from '../lib/booking-window';
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+const DAY_MIN = 24 * 60;
+const DAY = DAY_MIN * MINUTE;
 /** Nothing is bookable further ahead than this, whatever dates a service has (`BOOKING_LIMITS.bookingWindowDays.max`). */
 const MAX_AHEAD_DAYS = 365;
 
@@ -209,15 +211,35 @@ function offsetAt(instant: number, timeZone: string): number {
   return asUtc - Math.floor(instant / 1000) * 1000;
 }
 
-/** The instant when the wall clock in `timeZone` shows `date` + `minutes` after midnight. */
-export function zonedToUtc(date: string, minutes: number, timeZone: string): Date {
+/** The instant the wall clock shows this. For a time it skips (the clocks go forward) two: read with the offset from `after` the change, and from `before` it. */
+function instantsOf(date: string, minutes: number, timeZone: string): {after: number; before: number} {
   const [y, m, d] = date.split('-').map(Number);
   const guess = Date.UTC(y!, m! - 1, d!, 0, 0) + minutes * MINUTE;
-  const first = offsetAt(guess - 0, timeZone);
-  let instant = guess - first;
-  const second = offsetAt(instant, timeZone);
-  if (second !== first) instant = guess - second;
-  return new Date(instant);
+  const first = offsetAt(guess, timeZone);
+  const second = offsetAt(guess - first, timeZone);
+  const shown = second === first ? first : offsetAt(guess - second, timeZone) === second ? second : null;
+  return shown === null ? {after: guess - Math.max(first, second), before: guess - Math.min(first, second)} : {after: guess - shown, before: guess - shown};
+}
+
+/**
+ * The instant when the wall clock in `timeZone` shows `date` + `minutes` after midnight. A time the clocks skip is as much
+ * later (02:30 → 03:30), as a browser and Postgres read it; one that comes twice is one of the two.
+ */
+export const zonedToUtc = (date: string, minutes: number, timeZone: string): Date => new Date(instantsOf(date, minutes, timeZone).before);
+
+/** When hours until `minutes` are over: as `zonedToUtc`, but inside the hour the clocks skip they end as it begins. */
+function closesAt(date: string, minutes: number, timeZone: string): number {
+  const {after, before} = instantsOf(date, minutes, timeZone);
+  if (after === before) return before;
+  // The first of the two is before the change, the second is not: the first minute of the new offset, between them.
+  let [lo, hi] = [after, before];
+  const offset = offsetAt(hi, timeZone);
+  while (hi - lo > MINUTE) {
+    const mid = lo + Math.floor((hi - lo) / MINUTE / 2) * MINUTE;
+    if (offsetAt(mid, timeZone) === offset) hi = mid;
+    else lo = mid;
+  }
+  return hi;
 }
 
 /** The `YYYY-MM-DD` date at `instant` in `timeZone`. */
@@ -277,13 +299,17 @@ export function rangesFor(rules: Pick<SlotRules, 'weekly' | 'overrides'>, date: 
 export const zoneOn = (rules: Pick<SlotRules, 'timezone' | 'trips'>, date: string): string =>
   rules.trips?.find(t => t.from <= date && date <= t.until)?.timezone ?? rules.timezone;
 
-/** The open windows of one date as instants, the extra ones joined to those they touch. */
-export function windowsOn(rules: Pick<SlotRules, 'weekly' | 'overrides' | 'timezone' | 'trips' | 'extra'>, date: string): Array<[number, number]> {
-  const zone = zoneOn(rules, date);
-  const own = rangesFor(rules, date).map(([from, to]): [number, number] => [zonedToUtc(date, from, zone).getTime(), zonedToUtc(date, to, zone).getTime()]);
+type Hours = Pick<SlotRules, 'weekly' | 'overrides' | 'timezone' | 'trips' | 'extra'>;
+
+/** The hours of one date alone, as instants, the extra ones joined to those they touch. */
+function hoursOn(rules: Hours, date: string): Array<[number, number]> {
+  const inZone = (zone: string) => ([from, to]: [number, number]): [number, number] => [zonedToUtc(date, from, zone).getTime(), closesAt(date, to, zone)];
+  // The clocks may skip all of a range.
+  const some = ([from, to]: [number, number]) => from < to;
+  const own = rangesFor(rules, date).map(inZone(zoneOn(rules, date))).filter(some);
   const extra = (rules.extra ?? []).filter(e => e.date === date);
   if (!extra.length) return own;
-  const all = [...own, ...extra.map((e): [number, number] => [zonedToUtc(date, e.startMin, rules.timezone).getTime(), zonedToUtc(date, e.endMin, rules.timezone).getTime()])].sort((a, b) => a[0] - b[0]);
+  const all = [...own, ...extra.map(e => inZone(rules.timezone)([e.startMin, e.endMin])).filter(some)].sort((a, b) => a[0] - b[0]);
   const out: Array<[number, number]> = [];
   for (const [from, to] of all) {
     const last = out.at(-1);
@@ -291,6 +317,20 @@ export function windowsOn(rules: Pick<SlotRules, 'weekly' | 'overrides' | 'timez
     else out.push([from, to]);
   }
   return out;
+}
+
+/** When a meeting may start and must be over: `[from, to]`. `last`: starts are this date's before it (`to`, or midnight). */
+export type OpenWindow = [from: number, to: number, last: number];
+
+/**
+ * The open windows of one date as instants. One until 24:00 goes on in the next date's that opens then, so a meeting may cross
+ * midnight. (No meeting is long enough to reach a third date.)
+ */
+export function windowsOn(rules: Hours, date: string): OpenWindow[] {
+  const own = hoursOn(rules, date);
+  const late = own.length > 0 && (rangesFor(rules, date).some(([, to]) => to === DAY_MIN) || rules.extra?.some(e => e.date === date && e.endMin === DAY_MIN));
+  const next = late ? hoursOn(rules, addDays(date, 1)) : [];
+  return own.map(([from, to]) => [from, next.find(([opens]) => opens === to)?.[1] ?? to, to]);
 }
 
 /** The Monday of `date`'s week (weeks run Monday to Sunday). */
@@ -451,7 +491,7 @@ const down5 = (at: number) => Math.floor(at / FIVE) * FIVE;
  * beginning and right at its end (to 5 minutes), and a group session that has begun to fill. Null when nothing is in the
  * windows' way: that day has its usual times.
  */
-function fitStarts(rules: SlotRules, windows: readonly [number, number][], taken: readonly Interval[]): number[] | null {
+function fitStarts(rules: SlotRules, windows: ReadonlyArray<readonly [from: number, to: number]>, taken: readonly Interval[]): number[] | null {
   const duration = rules.durationMin * MINUTE;
   const before = rules.bufferBeforeMin * MINUTE;
   const after = rules.bufferAfterMin * MINUTE;
@@ -505,9 +545,14 @@ function candidatesOf(rules: SlotRules, earliest: number, latest: number, taken:
       seen.add(start);
       out.push({start, date: own ? date : dateIn(start, rules.timezone)});
     };
-    const fitting = around.length ? fitStarts(rules, windows, around) : null;
-    if (fitting) fitting.forEach(add);
-    else for (const [from, to] of windows) for (let start = from; start + duration <= to; start += step) add(start);
+    // Midnight is an edge of the hours like any other here; where they go on, a start next to a meeting may cross it as well.
+    const fitting = around.length ? fitStarts(rules, windows.map(([from, , last]) => [from, last]), around) : null;
+    if (fitting) {
+      fitting.forEach(add);
+      for (const [from, to, last] of windows) {
+        if (to > last) fitStarts(rules, [[from, Math.min(to, last + duration)]], around)?.filter(start => start < last && start + duration > last).forEach(add);
+      }
+    } else for (const [from, to, last] of windows) for (let start = from; start < last && start + duration <= to; start += step) add(start);
   }
   return out.sort((x, y) => x.start - y.start);
 }

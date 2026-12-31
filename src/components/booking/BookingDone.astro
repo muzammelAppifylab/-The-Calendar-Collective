@@ -101,7 +101,7 @@ const initials = (name: string) =>
           <a class="button ghost small-button" data-cal-ics href="#" download="booking.ics">Apple / .ics</a>
         </div>
       </div>
-      <p class="bk-pass-note" data-confirm-note>{changes ? t(`done.change.${changes}`) : say(t('done.contactHost'))}</p>
+      <p class="bk-pass-note" data-confirm-note data-cutoff={changes ? appointment.cancelCutoffMin : undefined} data-late={say(t('done.contactHost'))}>{changes ? t(`done.change.${changes}`) : say(t('done.contactHost'))}</p>
     </div>
   </div>
   <p class="confirm-redirect" data-redirect hidden></p>

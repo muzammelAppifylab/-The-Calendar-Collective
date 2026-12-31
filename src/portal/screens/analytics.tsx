@@ -340,7 +340,7 @@ export function Analytics() {
         </div>
       )}
       <p className="muted analytics-foot">
-        <Icon name="info" size={14} /> Each number counts on the day it happened, not the day of the visit. Days run midnight to midnight {STATS_TIMEZONE}; today is still counting.
+        <Icon name="info" size={14} /> Each number counts on the day it happened, not the day of the appointment. Days run midnight to midnight {STATS_TIMEZONE}; today is still counting.
       </p>
 
       <PopularTimesCard filter={filter} filtered={filtered} />

@@ -10,10 +10,9 @@ import ContactLine from '../../components/booking/ContactLine.astro';
 import Base from '../../layouts/Base.astro';
 import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
-import {dateTag} from '../../lib/i18n/dates';
+import {dateTag, momentIn} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import type {WaitingPage} from '../../lib/instant';
-import {pollWhen} from '../../lib/polls';
 import {backend, read} from '../../server/backend';
 import {titleIn} from '../../lib/own-texts';
 import {pageLanguage} from '../../server/client-language';
@@ -38,7 +37,7 @@ if (!page) {
 }
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
-const language = pageLanguage(Astro.request, contact, page?.language, ['form', 'waiting']);
+const language = pageLanguage(Astro.request, contact, page?.language, ['form', 'waiting', 'when.zone']);
 const {t} = language;
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(dateTag(t), {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'});
 const title = page ? (page.offer ? t('waiting.opened') : page.closed ? t('waiting.closed') : t('waiting.on')) : missing ? t('waiting.off') : t('page.unavailable');
@@ -53,6 +52,8 @@ const lede = page
   : missing
     ? t('waiting.gone')
     : t('page.ourSide');
+/** As the other booking pages and the emails: "Wednesday 30 December, 2:00 PM (Asia/Dhaka)". */
+const when = (at: string) => t('when.zone', {when: momentIn(t, at, page!.timezone, true), zone: page!.timezone.replaceAll('_', ' ')});
 const [beforeKept, afterKept] = cut(t('waiting.kept', {time: SLOT}));
 ---
 
@@ -66,9 +67,9 @@ const [beforeKept, afterKept] = cut(t('waiting.kept', {time: SLOT}));
         page?.offer && (
           <>
             <p class="notice">
-              <strong><time datetime={page.offer.start} data-when>{pollWhen(page.offer.start, page.timezone, t)}</time></strong>
+              <strong><time datetime={page.offer.start} data-when>{when(page.offer.start)}</time></strong>
               <br />
-              {beforeKept}<time datetime={page.offer.until} data-until>{pollWhen(page.offer.until, page.timezone, t)}</time>{afterKept}
+              {beforeKept}<time datetime={page.offer.until} data-until>{momentIn(t, page.offer.until, page.timezone, true)}</time>{afterKept}
             </p>
             <p><a class="button button-lg" href={page.offer.path}>{t('waiting.bookThis')}</a></p>
           </>
@@ -90,15 +91,18 @@ const [beforeKept, afterKept] = cut(t('waiting.kept', {time: SLOT}));
 
 <script>
   import {postJson} from '../../lib/form';
+  import {dateTag, momentIn} from '../../lib/i18n/dates';
   import {languageHeader, t} from '../../lib/i18n/page';
-  import {pollWhen} from '../../lib/polls';
   import {siteFetch} from '../../platform/browser';
 
   document.addEventListener('astro:page-load', () => {
     const root = document.querySelector<HTMLElement>('[data-waitlist]');
     if (!root) return;
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    for (const at of root.querySelectorAll<HTMLTimeElement>('[data-when], [data-until]')) at.textContent = pollWhen(at.dateTime, zone, t);
+    for (const at of root.querySelectorAll<HTMLTimeElement>('[data-when], [data-until]')) {
+      const when = momentIn({lang: t.lang, tag: dateTag(t)}, at.dateTime, zone, true);
+      at.textContent = 'when' in at.dataset ? t('when.zone', {when, zone: zone.replaceAll('_', ' ')}) : when;
+    }
     const button = root.querySelector<HTMLButtonElement>('[data-leave]');
     button?.addEventListener('click', async () => {
       button.disabled = true;

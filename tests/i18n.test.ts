@@ -3,7 +3,7 @@ import {dirname, join} from 'node:path/posix';
 
 import {describe, expect, it, vi} from 'vitest';
 
-import {changeKind, changesAllowed, changeWindowText, contactLine, cutoffIn, cutoffText, durationText, entryNote} from '../src/lib/booking';
+import {changeKind, changesAllowed, changeWindowText, contactLine, cutoffIn, cutoffText, durationText, entryNote, joinOpen} from '../src/lib/booking';
 import {emailRefusal} from '../src/lib/booking-page';
 import {joinWords} from '../src/lib/choose-hosts';
 import {eventDay, eventHour, eventWhen, zoneText} from '../src/lib/events';
@@ -243,6 +243,26 @@ describe('English is what it was', () => {
     expect(english('pay.toPay', {amount: '£4'})).toBe(toPayText('£4'));
     for (const domains of [['acme.com'], ['a.com', 'b.com'], ['a.com', 'b.com', 'c.com', 'd.com']])
       for (const rule of ['ALLOW', 'BLOCK'] as const) for (const email of ['x@a.com', 'x@z.com', null]) expect(emailRefusal(rule, domains, email, english)).toBe(emailRefusal(rule, domains, email));
+  });
+
+  it('promises no change online once the cutoff has passed', () => {
+    const now = Date.parse('2026-12-24T12:00:00.000Z');
+    const start = new Date('2026-12-24T14:00:00.000Z');
+    const a = {allowCancel: true, allowMove: true};
+    expect(changeKind({...a, cancelCutoffMin: 60}, start, now)).toBe('both');
+    expect(changeKind({...a, cancelCutoffMin: 120}, start, now)).toBeNull();
+    // None of its own: 4 hours.
+    expect(changeKind({...a, cancelCutoffMin: null}, start, now)).toBeNull();
+    expect(changeKind(a)).toBe('both');
+    expect(entryNote(a, english, true, new Date())).toBe('Join this booking from your confirmation email.');
+  });
+
+  it('opens a platform meeting 15 minutes before; a host’s own link always works', () => {
+    const startsAt = '2026-12-24T14:00:00.000Z';
+    const at = (time: string) => Date.parse(`2026-12-24T${time}:00.000Z`);
+    expect(joinOpen({startsAt, platformMeeting: true}, at('13:44'))).toBe(false);
+    expect(joinOpen({startsAt, platformMeeting: true}, at('13:45'))).toBe(true);
+    expect(joinOpen({startsAt, platformMeeting: false}, at('09:00'))).toBe(true);
   });
 
   it('and so are an event’s day, hours and zone', () => {

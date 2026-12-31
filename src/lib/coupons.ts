@@ -35,6 +35,8 @@ export interface CouponService {
   id: number;
   title: string;
   lengths: number[];
+  /** Its own price keys at each of those lengths: a coupon's price is lower. */
+  prices: Record<number, string[]>;
 }
 
 export interface CouponInput {

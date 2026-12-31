@@ -2,6 +2,7 @@ import {Prisma} from '../generated/prisma/client';
 import {lockedKeys, locksOf, MANAGED_LIMITS, type ManagedPart, PART_IDS, PART_KEYS} from '../lib/managed';
 import {SERVICE_TEXTS} from '../lib/own-texts';
 import {slugify} from '../lib/slug';
+import {bookableHosts} from './host-people';
 import type {PrismaClient} from '../platform/db';
 
 /**
@@ -161,13 +162,14 @@ const COPIED = Prisma.sql`"title", "tag", "duration_min", "duration_options", "c
 const COPIED_FROM_T = Prisma.sql`t."title", t."tag", t."duration_min", t."duration_options", t."capacity", t."pay_where", t."allow_guests", t."hide_address", t."record_meeting", t."recording_for", t."room_people", t."schedule_id", t."timezone", t."slot_step_min", t."buffer_before_min", t."buffer_after_min", t."booking_window_days", t."window_weekdays", t."booking_from", t."booking_until", t."min_notice_min", t."start_times", t."lock_timezone", t."max_per_day", t."max_per_week", t."max_per_month", t."max_per_year", t."max_minutes_per_day", t."max_minutes_per_week", t."max_minutes_per_month", t."allow_repeat", t."max_upcoming", t."email_rule", t."email_domains", t."require_account", t."member_plans", t."members_only", t."member_free", t."member_visits", t."approval", t."approval_notice_min", t."approve_then_pay", t."pay_within_hours", t."offer_times", t."hold_min", t."wait_min", t."connect_now", t."series_max", t."allow_cancel", t."allow_move", t."move_past_days", t."cancel_cutoff_min", t."policy_text", t."description", t."calendar_title", t."calendar_text", t."confirmation_redirect_url", t."redirect_details", t."notify_cancelled", t."notify_no_show", t."booking_layout", t."visibility", t."reply_to", t."position", t."group_id"`;
 
 /** A copy each for `hosts`, from the template as it is now: its automations too, which are the host's from then on. */
-async function makeCopies(tx: Tx, templateId: number, hosts: readonly number[], live: boolean, by: number, locks: readonly ManagedPart[]): Promise<void> {
-  if (!hosts.length) return;
+async function makeCopies(tx: Tx, templateId: number, hosts: readonly number[], live: boolean, by: number, locks: readonly ManagedPart[]): Promise<number> {
+  if (!hosts.length) return 0;
   const [template, people] = await Promise.all([
     tx.appointment.findUniqueOrThrow({where: {id: templateId}, select: {title: true}}),
-    tx.user.findMany({where: {id: {in: [...hosts]}, status: 'active'}, select: {id: true, name: true}, orderBy: {id: 'asc'}, take: hosts.length}),
+    // Somebody of a team who can't host gets none: its page would be nobody's.
+    bookableHosts(tx, hosts),
   ]);
-  if (!people.length) return;
+  if (!people.length) return 0;
   const slugs = await addressesFor(tx, template.title, people);
   const made = await tx.$queryRaw<{id: number}[]>`
     INSERT INTO "appointments" ("host_id", "slug", "status", "template_id", "created_by", "updated_at", ${COPIED})
@@ -189,6 +191,7 @@ async function makeCopies(tx: Tx, templateId: number, hosts: readonly number[], 
       UPDATE "appointments" c SET "schedule_id" = s."id" FROM "availability_schedules" s
       WHERE c."id" = ANY(${ids}::int[]) AND s."owner_id" = c."host_id" AND s."is_default"`;
   }
+  return ids.length;
 }
 
 /** The people of a team who may have a copy: active accounts, in the team's order. */
@@ -208,8 +211,8 @@ export async function setCopies(tx: Tx, templateId: number, hosts: readonly numb
   const fresh = hosts.filter(id => !now.some(c => c.host_id === id));
   await letGo(tx, gone.map(c => c.id));
   if (how.push) await pushParts(tx, templateId, kept.map(c => c.id), how.locks);
-  await makeCopies(tx, templateId, fresh, how.live, how.by, how.locks);
-  return {slugs: now.map(c => c.slug), made: fresh.length, removed: gone.length};
+  const made = await makeCopies(tx, templateId, fresh, how.live, how.by, how.locks);
+  return {slugs: now.map(c => c.slug), made, removed: gone.length};
 }
 
 /** Who is in a team changed (its row locked): the templates that everybody in it has follow. */

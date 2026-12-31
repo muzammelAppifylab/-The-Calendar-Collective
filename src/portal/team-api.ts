@@ -44,8 +44,8 @@ export function useHostChoices(all: boolean, enabled = true) {
   const me = useMe();
   const everyone = useQuery({...hostsQuery, enabled: enabled && all});
   const mine = useQuery({...myGroupsQuery, enabled: enabled && !all && Boolean(me.data)});
-  if (all) return {canPick: true, teams: [] as MyGroups['items'], data: everyone.data as {users: {id: number; name: string}[]} | undefined, error: everyone.error, isPending: everyone.isPending};
+  if (all) return {canPick: true, teams: [] as MyGroups['items'], data: everyone.data as {users: {id: number; name: string; canHost?: boolean}[]} | undefined, error: everyone.error, isPending: everyone.isPending};
   const teams = mine.data?.items ?? [];
-  const people = new Map(teams.flatMap(t => t.members).map(m => [m.id, m]));
+  const people = new Map(teams.flatMap(t => t.members).map((m): [number, {id: number; name: string; canHost?: boolean}] => [m.id, m]));
   return {canPick: teams.length > 0, teams, data: {users: [...people.values()].sort((a, b) => a.name.localeCompare(b.name))}, error: null, isPending: false};
 }

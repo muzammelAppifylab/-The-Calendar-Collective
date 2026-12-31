@@ -2,7 +2,7 @@ import {keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClien
 import {Link, useNavigate, useSearch} from '@tanstack/react-router';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 
-import {type AppointmentAdmin, type AppointmentSummary, isRotating, type NotCopied} from '../../lib/booking';
+import {type AppointmentAdmin, type AppointmentsPage, isRotating, type NotCopied} from '../../lib/booking';
 import {allPrices, isPriced} from '../../lib/prices';
 import {LENGTH_RANGES, PLACE_FILTERS} from '../../lib/service-filters';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
@@ -50,7 +50,7 @@ import {WaitingListDrawer} from './waiting-list';
 import {Templates} from './templates';
 import {myGroupsQuery} from '../team-api';
 
-type Row = AppointmentSummary;
+type Row = AppointmentsPage['items'][number];
 
 const LENGTH_OPTIONS = [{value: '', label: 'Any'}, ...Object.entries(LENGTH_RANGES).map(([value, {label}]) => ({value, label}))];
 const PLACE_OPTIONS = [{value: '', label: 'Any'}, ...Object.entries(PLACE_FILTERS).map(([value, {label}]) => ({value, label}))];
@@ -313,6 +313,11 @@ export function Appointments() {
               <button type="button" className="appt-title link-button" onClick={() => openService(a.id)} disabled={busyKey !== null}>
                 {a.title}
               </button>
+              {a.noHost && (
+                <Badge tone="warning" icon="ban">
+                  No host: can’t be booked
+                </Badge>
+              )}
               {a.paused && (
                 <Badge tone="warning" icon="ban">
                   {pausedWords(a.pausedUntil)}
@@ -667,7 +672,7 @@ export function Appointments() {
         readOnly={readOnly}
         editing={editingId !== null ? ((editing.data?.appointment as AppointmentAdmin | undefined) ?? null) : null}
         loading={editingId !== null && editing.isPending}
-        loadError={editingId !== null ? editing.error : null}
+        loadError={editingId !== null && editing.isLoadingError ? editing.error : null}
         note={
           copied && (
             <Notice title={`Not copied from “${copied.of}”`}>

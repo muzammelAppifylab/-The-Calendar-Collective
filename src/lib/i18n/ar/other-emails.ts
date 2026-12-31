@@ -16,7 +16,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.rate.subject': 'كيف كان {title}؟',
   'mail.rate': 'شكرًا لحضورك {title}. كيف كان؟',
   'mail.rate.why': 'لن يستغرق ذلك سوى ثوانٍ، ويساعدنا على التحسّن.',
-  'mail.rate.open': 'قيّم زيارتك',
+  'mail.rate.open': 'قيّم موعدك',
 
 
   'mail.wait.subject': 'أنت على قائمة الانتظار: {title}',
@@ -54,7 +54,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.late': 'وصلت دفعتك لـ{title}، {when}، متأخرة، فلم نتمكن من منحك تذكرة.',
   'mail.event.moved.subject': 'موعد أو مكان جديد: {title}',
   'mail.event.moved': 'تغيّر موعد {title} أو مكانها.',
-  'mail.event.good': 'لا تزال تذكرتك صالحة، وتعرض صفحتها التغيير. إذا لم يعد بإمكانك الحضور، فتواصل معنا.',
+  'mail.event.good': 'لا تزال تذكرتك صالحة، وتعرض صفحتها التغيير. إذا لم يعد بإمكانك الحضور، فأعدها عبر الرابط. وإن كنت قد دفعت ثمنها، فتواصل معنا.',
   'mail.event.soon.subject': 'تذكير: {title}',
   'mail.event.soon': 'اقترب موعد {title}. نتطلع إلى رؤيتك.',
   'mail.event.off.subject': 'أُلغيت: {title}',

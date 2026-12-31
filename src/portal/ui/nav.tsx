@@ -1,4 +1,4 @@
-import {type KeyboardEvent, type ReactNode, useId, useRef} from 'react';
+import {type KeyboardEvent, type ReactNode, useEffect, useId, useRef} from 'react';
 
 /** Arrow keys move between the buttons of a group (tabs, segments), as screen reader users expect. */
 function useRovingKeys(count: number, index: number, pick: (index: number) => void) {
@@ -36,6 +36,15 @@ export function Tabs<V extends string>({
   const id = useId();
   const index = Math.max(0, items.findIndex(item => item.value === value));
   const {refs, onKeyDown} = useRovingKeys(items.length, index, i => onChange(items[i]!.value));
+  // A phone shows some of them: the selected one comes into view. Only the row moves, never the page.
+  useEffect(() => {
+    const tab = refs.current[index];
+    const row = tab?.parentElement;
+    if (!tab || !row) return;
+    const [at, seen] = [tab.getBoundingClientRect(), row.getBoundingClientRect()];
+    if (at.left < seen.left) row.scrollLeft -= seen.left - at.left + 24;
+    else if (at.right > seen.right) row.scrollLeft += at.right - seen.right + 24;
+  }, [refs, index, items.length]);
   return (
     <div className="tabs">
       <div className="tab-list" role="tablist" aria-label={label} onKeyDown={onKeyDown}>

@@ -20,7 +20,7 @@ import {audit, CORE} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import type {Viewer} from '../../platform/types';
-import {hostPeople} from '../host-people';
+import {bookableHosts, CAN_HOST, hostPeople} from '../host-people';
 import {PERMISSIONS} from '../permissions';
 import {readScope, requireReadOr} from '../read-access';
 import {ABOUT, ABOUT_LENGTH} from '../listed-services';
@@ -237,10 +237,11 @@ async function profileHost(c: Context, db: PrismaClient, asked: number | undefin
   return user;
 }
 
-const profileOf = (host: {id: number; name: string}, row: ProfileRow | null, services: ListedRow[]): HostProfileAdmin => {
+const profileOf = (host: {id: number; name: string}, row: ProfileRow | null, services: ListedRow[], canHost: boolean): HostProfileAdmin => {
   const hidden = new Set(Array.isArray(row?.hiddenServices) ? row.hiddenServices : []);
   return {
     hostId: host.id,
+    canHost,
     name: host.name,
     slug: row?.slug ?? null,
     suggestedSlug: suggestSlug(host.name, host.id),
@@ -281,9 +282,13 @@ export const hostRoutes = new Hono()
   .get('/manage', hostQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.HOST_PROFILE_MANAGE, {orOwn: true}), withDb, async c => {
     const host = await profileHost(c, c.var.db, c.req.valid('query').hostId, true);
     if (!host) return c.json(problem('not_found', 'No such host.'), 404);
-    const [row, services] = await Promise.all([c.var.db.hostProfile.findUnique({where: {userId: host.id}, select: profileSelect}), servicesOf(c.var.db, host.id)]);
+    const [row, services, can] = await Promise.all([
+      c.var.db.hostProfile.findUnique({where: {userId: host.id}, select: profileSelect}),
+      servicesOf(c.var.db, host.id),
+      bookableHosts(c.var.db, [host.id]),
+    ]);
     c.header('Cache-Control', 'private, no-store');
-    return c.json({profile: profileOf(host, row, services)});
+    return c.json({profile: profileOf(host, row, services, can.length > 0)});
   })
 
   // Two parts, so it is never somebody's address (`/:slug`).
@@ -298,7 +303,11 @@ export const hostRoutes = new Hono()
     const db = c.var.db;
     const host = await profileHost(c, db, asked);
     if (!host) return c.json(problem('not_found', 'No such host.'), 404);
-    const [before, services] = await Promise.all([db.hostProfile.findUnique({where: {userId: host.id}, select: {avatarFileId: true, hiddenServices: true}}), servicesOf(db, host.id)]);
+    const [before, services, can] = await Promise.all([
+      db.hostProfile.findUnique({where: {userId: host.id}, select: {avatarFileId: true, hiddenServices: true}}),
+      servicesOf(db, host.id),
+      bookableHosts(db, [host.id]),
+    ]);
     // A new photo: only one the person saving uploaded, that nothing else has.
     const photo = await bannerFor(db, photoFileId, c.var.viewer.id!, before?.avatarFileId ?? null);
     if (!photo) return c.json(invalid({photoFileId: BANNER_GONE}), 422);
@@ -322,7 +331,7 @@ export const hostRoutes = new Hono()
       audit(db, {actorUserId: c.var.viewer.id, action: 'host_profile_changed', target: ['user', host.id], meta: {slug: row.slug}}),
     ]);
     if (before?.avatarFileId && before.avatarFileId !== row.photo?.fileId) background(c, dropBanners(db, c.req.url, [before.avatarFileId]));
-    return c.json({profile: profileOf(host, row, services)});
+    return c.json({profile: profileOf(host, row, services, can.length > 0)});
   })
 
   // ---- public ----
@@ -338,7 +347,7 @@ export const hostRoutes = new Hono()
         hp."accent", hp."layout", hp."border", hp."corners", hp."show_details" AS "showDetails", hp."show_price" AS "showPrice",
         ${listed(Prisma.sql`hp."user_id"`, Prisma.sql`AND NOT hp."hidden_services" @> to_jsonb(a."id")`)} AS "appointments"
       FROM "host_profiles" hp
-      JOIN "users" u ON u."id" = hp."user_id" AND u."status" = 'active'
+      JOIN "users" u ON u."id" = hp."user_id" AND u."status" = 'active' AND ${CAN_HOST}
       LEFT JOIN "banner_files" photo ON photo."file_id" = hp."avatar_file_id"
       WHERE hp."slug" = ${slug} AND hp."page_on"`;
     const row = rows[0];

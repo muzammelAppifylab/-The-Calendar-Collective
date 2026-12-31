@@ -7,7 +7,7 @@ import {
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {useState} from 'react';
 
-import type {HostLeaving} from '../../lib/booking';
+import {mayHost} from '../../lib/groups';
 import type {AdminUser} from '../../lib/types';
 import {api, read} from '../api';
 import {leavingQuery, rolesQuery, usersQuery} from '../queries';
@@ -16,6 +16,7 @@ import {allInvitesQuery, inviteDate, type OpenInviteRow, roleText, useMayGive} f
 import {ago, useMe} from '../shared';
 import {InviteUser} from './invite-user';
 import {HostTags} from './host-tags';
+import {Leaving, leavesSomething} from './leaving';
 import {Teams} from './teams';
 import {
   Badge,
@@ -52,31 +53,6 @@ const STATUSES = [
   {value: 'active', label: 'Active'},
   {value: 'suspended', label: 'Suspended'},
 ];
-
-/** Before a host is suspended: the bookings and services that lose them. */
-function Leaving({left}: {left: HostLeaving}) {
-  const more = left.upcoming - left.next.length;
-  return (
-    <>
-      {left.upcoming > 0 && (
-        <span className="users-leaving">
-          <strong>{left.upcoming >= 100 ? '100 or more' : left.upcoming} upcoming booking{left.upcoming === 1 ? '' : 's'} with them</strong>
-          {left.next.map(b => (
-            <span key={b.id}>{`${formatWhen(b.startsAt)}, ${b.name}, ${b.title}`}</span>
-          ))}
-          {more > 0 && <span>{`and ${more} more.`}</span>}
-          <span>These stay booked. Next, you choose who takes them over.</span>
-        </span>
-      )}
-      {left.services.length > 0 && (
-        <span className="users-leaving">
-          <strong>{left.services.length === 1 ? 'This service stops' : 'These services stop'} taking bookings</strong>
-          <span>{left.services.map(s => s.title).join(', ')}. Choose another host in Appointments to open {left.services.length === 1 ? 'it' : 'them'} again.</span>
-        </span>
-      )}
-    </>
-  );
-}
 
 /** Open invitations across roles: who was invited to what, until when, and revoke. */
 function Invitations({canChange, onInvite}: {canChange: boolean; onInvite?: () => void}) {
@@ -289,7 +265,7 @@ export function Users() {
           <span className="badges">
             {user.roles.map(slug => (
               <Badge key={slug} tone={slug === 'owner' ? 'brand' : 'info'}>
-                {roleNames.get(slug) ?? slug}
+                {roleNames.get(slug) ?? (roles.isLoading ? '…' : slug)}
               </Badge>
             ))}
           </span>
@@ -498,11 +474,12 @@ export function Users() {
           user={editing}
           self={editing.id === viewerId}
           onClose={() => setEditing(null)}
-          onSaved={() => {
-            toast.success(`Roles saved for ${editing.name}.`);
+          onSaved={toHandOver => {
+            toast.success(toHandOver ? `Roles saved for ${editing.name}. Hand over or cancel their bookings here.` : `Roles saved for ${editing.name}.`);
             setEditing(null);
             void refresh();
             void queryClient.invalidateQueries({queryKey: ['roles']});
+            if (toHandOver) void navigate({to: '/bookings', search: {needs: 'host'}});
             if (editing.id === viewerId)
               void queryClient.invalidateQueries({queryKey: ['me']});
           }}
@@ -522,9 +499,14 @@ function RoleEditor({
   user: AdminUser;
   self: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  /** `toHandOver`: they can't host any more, and still have bookings. */
+  onSaved: (toHandOver: boolean) => void;
 }) {
   const roles = useQuery(rolesQuery);
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const manageBookings = Boolean(useMe().data?.abilities.manageBookings);
+  const [checking, setChecking] = useState(false);
   const mayGive = useMayGive();
   // The owner's role comes from "View as admin" alone, so it is no choice here.
   const choices = (roles.data?.roles ?? []).filter(role => role.slug !== 'owner');
@@ -537,8 +519,31 @@ function RoleEditor({
           json: {roles: picked},
         })
       ),
-    onSuccess: onSaved,
   });
+  const saveNow = () => save.mutate(undefined, {onSuccess: () => onSaved(false)});
+  const hostsWith = (slugs: readonly string[]) => mayHost((roles.data?.roles ?? []).filter(role => slugs.includes(role.slug)).flatMap(role => role.permissions));
+  /** The last role that lets them host goes: the same question as before somebody is suspended. */
+  const submit = async () => {
+    if (user.status !== 'active' || !hostsWith(user.roles) || hostsWith(picked)) return saveNow();
+    setChecking(true);
+    const left = manageBookings ? await queryClient.fetchQuery(leavingQuery(user.id)).catch(() => null) : null;
+    setChecking(false);
+    if (left && !leavesSomething(left)) return saveNow();
+    const done = await confirm({
+      title: self ? 'Stop hosting here?' : `${user.name} can’t host any more?`,
+      body: (
+        <>
+          Without this role {self ? 'you' : 'they'} can’t see bookings, and nobody can book {self ? 'you' : 'them'}.
+          {left ? <Leaving left={left} /> : ' Their upcoming bookings could not be checked: look at Bookings first.'}
+        </>
+      ),
+      confirmLabel: 'Save roles',
+      pendingLabel: 'Saving…',
+      tone: 'danger',
+      action: () => save.mutateAsync(),
+    });
+    if (done) onSaved(!self && Boolean(left?.upcoming));
+  };
   const changed = picked.slice().sort().join() !== user.roles.slice().sort().join();
 
   return (
@@ -554,7 +559,7 @@ function RoleEditor({
       }
       onSubmit={event => {
         event.preventDefault();
-        if (changed) save.mutate();
+        if (changed && !checking) void submit();
       }}
       footer={
         <>
@@ -563,7 +568,7 @@ function RoleEditor({
           </Button>
           <Button
             type="submit"
-            pending={save.isPending}
+            pending={save.isPending || checking}
             pendingLabel="Saving…"
             disabled={!changed || roles.isPending}>
             Save roles

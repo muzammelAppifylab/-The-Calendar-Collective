@@ -25,7 +25,6 @@ const first = kinds.find(k => !k.why) ?? null;
 const askSignIn = kinds.some(k => k.why === t('event.signIn'));
 const next = encodeURIComponent(`/events/${encodeURIComponent(event.slug)}/`);
 const most = Math.max(1, ...kinds.filter(k => !k.why).map(k => k.max));
-const kept = cut(t('event.kept', {time: SLOT, link: SLOT}));
 const account = cut(t('event.account', {signIn: SLOT, create: SLOT}));
 ---
 
@@ -39,7 +38,7 @@ const account = cut(t('event.account', {signIn: SLOT, create: SLOT}));
     <>
       {/* Shown again when somebody comes back to this page before they paid. */}
       <p class="notice" role="status" data-kept hidden>
-        {kept[0]}<span data-kept-until />{kept[1]}<a data-kept-link href="/events/">{t('event.goPay')}</a>{kept[2]}
+        <span data-kept-text /> <a data-kept-link href="/events/">{t('event.goPay')}</a>
       </p>
       <form class="form ev-form" data-event-form data-slug={event.slug} novalidate>
         <fieldset class="field" data-group id="kindId">

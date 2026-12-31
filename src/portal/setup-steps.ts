@@ -94,6 +94,9 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
       });
     }
   }
+  // Whether these belong here isn't known yet: the count would change under the reader.
+  const loading = [calendar, payments, meetings].some(query => query.isLoading);
+  if (loading) steps.push({label: '', detail: '', done: undefined, waiting: true, icon: 'clock'});
   if (payments.data) {
     const {provider, providers} = payments.data;
     const own = provider !== 'platform';

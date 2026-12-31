@@ -39,8 +39,20 @@ function CouponDrawer({open, services, onClose}: {open: boolean; services: Coupo
     create.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
-  const lengths = services.find(s => String(s.id) === form.values.service)?.lengths ?? [];
+  const service = services.find(s => String(s.id) === form.values.service);
+  const lengths = service?.lengths ?? [];
   const minutes = lengths.find(n => String(n) === form.values.minutes) ?? lengths[0] ?? 0;
+  /** Another service or length: the price chosen may not be lower than its own, so it is chosen again. */
+  const pick = (name: 'service' | 'minutes') => {
+    const field = form.field(name);
+    return {
+      ...field,
+      onChange: (event: Parameters<typeof field.onChange>[0]) => {
+        field.onChange(event);
+        form.set('priceKey', '');
+      },
+    };
+  };
   const close = () => {
     if (!create.isPending) onClose();
   };
@@ -77,15 +89,15 @@ function CouponDrawer({open, services, onClose}: {open: boolean; services: Coupo
           <input {...form.field('code')} maxLength={L.code} autoComplete="off" />
         </Field>
         <Field id="f-service" label="Service" error={form.error('service')}>
-          <Select {...form.field('service')} options={[{value: '', label: 'Choose a service'}, ...services.map(s => ({value: String(s.id), label: s.title}))]} />
+          <Select {...pick('service')} options={[{value: '', label: 'Choose a service'}, ...services.map(s => ({value: String(s.id), label: s.title}))]} />
         </Field>
         {lengths.length > 1 && (
           <Field id="f-minutes" label="Length" error={form.error('minutes')}>
-            <Select {...form.field('minutes')} value={String(minutes)} options={lengths.map(n => ({value: String(n), label: durationText(n)}))} />
+            <Select {...pick('minutes')} value={String(minutes)} options={lengths.map(n => ({value: String(n), label: durationText(n)}))} />
           </Field>
         )}
-        <Field id="f-priceKey" label="Price with the code" hint={<>Lower than the service’s own price. <AddPrice onLeave={onClose} /></>} error={form.error('priceKey')}>
-          <PriceSelect {...form.field('priceKey')} />
+        <Field id="f-priceKey" label="Price with the code" hint={<>Lower than the service’s own price. <AddPrice /></>} error={form.error('priceKey')}>
+          <PriceSelect {...form.field('priceKey')} below={service?.prices[minutes]} />
         </Field>
         <Field id="f-until" label="Last day" optional error={form.error('until')}>
           <input {...form.field('until')} type="date" min={localDateKey(new Date())} />

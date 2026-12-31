@@ -6,7 +6,7 @@ import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
-import {BOOKING_LIMITS, type BookingSettings, changeKind, changeWindowText, contactLine, entryNote} from '../lib/booking';
+import {BOOKING_LIMITS, type BookingSettings, changeKind, changeWindowText, contactLine, entryNote, joinsOnline} from '../lib/booking';
 import {calendarWords} from '../lib/booking-page';
 import {dirOf, type Lang, SOURCE} from '../lib/i18n/languages';
 import {inLanguage, titleIn} from '../lib/own-texts';
@@ -27,7 +27,7 @@ import {linkUsesBack} from './link-uses';
 import {wantsNotice} from './notice-choices';
 import {newsLinks} from './news-link';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
-import {visitsBack} from './packages';
+import {slotIsBack, visitsBack} from './packages';
 import {releaseHosts} from './pool';
 import {tellLowRatings} from './ratings';
 import {sendSetNotice} from './set-notices';
@@ -142,6 +142,8 @@ interface Notice {
   links?: Array<{label: string; url: string}>;
   /** A site path the email links to (the last line of the text). */
   path?: string;
+  /** What its button says; none = a host's, about their booking or their list (`hostButton`). */
+  button?: string;
   /** The email's own id (`email.md`): the booking, the notice, the start, who. Never an address. */
   key: string;
   /** Emails to a client: how to reach the business (Booking settings), the last line, and where a reply goes. */
@@ -155,6 +157,10 @@ interface Notice {
   language?: ClientLanguage;
 }
 
+/** A host's button when the email names none: one booking, or the list. */
+export const SEE_BOOKING = 'See the booking';
+const hostButton = (path: string | undefined) => (path?.startsWith('/dashboard/bookings') && !path.includes('?') ? 'See your bookings' : SEE_BOOKING);
+
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch]!);
 
@@ -162,7 +168,7 @@ const escapeHtml = (value: string) =>
  * The text, as paragraphs, the extra links, and the main link as a button: every value escaped, inline styles only. `lang`:
  * what the text is written in, which may not be what its reader chose (`reader`: the button's), when the owner wrote it.
  */
-export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null, label = 'Open', lang = SOURCE, reader = lang): string {
+export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null, label = SEE_BOOKING, lang = SOURCE, reader = lang): string {
   // Nothing about languages in an English email to somebody who reads English.
   const plain = lang === SOURCE && reader === SOURCE;
   const said = (l: typeof lang) => ` lang="${l}" dir="${dirOf(l)}"`;
@@ -179,8 +185,19 @@ export function noticeHtml(text: string, links: NonNullable<Notice['links']>, li
   const button = link
     ? `<p style="margin:24px 0 0"><a href="${escapeHtml(link)}"${lang === reader ? '' : said(reader)} style="display:inline-block;padding:10px 18px;border-radius:8px;background:#111827;color:#ffffff;text-decoration:none">${escapeHtml(label)}</a></p>`
     : '';
-  return `<div${plain ? '' : said(lang)} style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${extra}${button}</div>`;
+  return `<div${plain ? '' : said(lang)} style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827;overflow-wrap:anywhere;word-break:break-word">${paragraphs}${extra}${button}</div>`;
 }
+
+/** In the html `{{booking_url}}` is a link with words (its variable is declared `url: true`); the plain text keeps the address. */
+export const bookLinkHtml = (html: string, t: ClientLanguage['t']): string =>
+  html.replace(/\{\{\s*booking_url\s*\}\}/g, () => `<a href="{{booking_url}}" style="color:#111827">${escapeHtml(t('manage.bookAgain'))}</a>`);
+
+/** In the html the address of a "Join:" or "Open in maps:" line is a link: those lines are ours, no other address in a text is. https only; escaped already. */
+export const lineLinksHtml = (html: string, t: ClientLanguage['t']): string =>
+  (['mail.join', 'mail.map'] as const).reduce((out, key) => {
+    const label = escapeHtml(t(key, {link: 'https://x.test'}).split('https://')[0]!).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return out.replace(new RegExp(`(>${label})(https://[^\\s<]+)(?=<)`, 'g'), (_, before: string, url: string) => `${before}<a href="${url}" style="color:#111827">${url}</a>`);
+  }, html);
 
 /** Problems a later try can get past (`email.md` "Problems to handle"); the rest won't change by retrying. */
 export const RETRY = new Set(['try_later', 'daily_limit']);
@@ -208,7 +225,7 @@ export async function sendNotice(notice: Notice): Promise<void> {
       to: notice.to,
       subject: notice.subject.slice(0, 150),
       text,
-      html: noticeHtml(body, links, link, notice.language?.t('mail.open'), notice.language?.lang),
+      html: lineLinksHtml(noticeHtml(body, links, link, notice.button ?? hostButton(notice.path), notice.language?.lang), notice.language?.t ?? english),
       ...(replyOf(notice.contact) ? {replyTo: replyOf(notice.contact)!} : {}),
       ...(notice.template
         ? {template: {ref: `${notice.template.ref}${notice.language && notice.language.lang !== SOURCE ? `-${notice.language.lang}` : ''}`, variables: Object.keys(notice.template.variables).map(name => ({name}))}, variables: filled(notice.template.variables)}
@@ -466,7 +483,7 @@ function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice
       endAt: b.endsAt,
       timezone: b.timezone,
       location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null, undefined, own),
-      details: entryDetails(words.text, entryNote(b.appointment, t)),
+      details: entryDetails(words.text, entryNote(b.appointment, t, joinsOnline(where.kind), b.startsAt)),
     }),
   });
   return links;
@@ -605,6 +622,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           ].join('\n'),
           links: [...calendarLinks(loaded, token), ...(await newsLinks(loaded))],
           path: managePath(token),
+          button: bookingButton(loaded),
         },
         `confirmation ${booking.id}`
       );
@@ -646,7 +664,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
               booking.createdById ? `${a.title} (${minutesOf(booking)} minutes) was booked for ${inviteeName} by your team.` : `${inviteeName} booked ${a.title} (${minutesOf(booking)} minutes).`,
               `When: ${hostWhen}`,
               whereLine(where, {platform}, true),
-              ...(money ? [money(english)] : []),
+              ...(money ? [money(english, true)] : []),
               '',
               'See it in your dashboard.',
             ].join('\n'),
@@ -705,7 +723,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     const reason = booking.cancelNote?.trim() || null;
     const byHost = booking.cancelReason === 'host';
     // Paid for: the client is told their money comes back, the hosts that somebody must send it.
-    const refund = booking.needsRefund ? [t('mail.refund')] : [];
+    const refund = booking.needsRefund ? [t('mail.refund')] : (await slotIsBack(db, booking)) ? [t('mail.slotBack')] : [];
     const refundOwed = booking.needsRefund ? ['', `It was paid for, so a refund is owed. ${REFUND_HOW} Then mark it as refunded in your dashboard.`] : [];
     // `notifyCancelled`, or what staff chose, is about the client: the hosts always hear that a time is free again.
     if (inviteeEmail && tellsOfCancel(booking)) {
@@ -727,7 +745,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
                 ...tellGuests,
                 ...anotherTime(a, t),
               ].join('\n'),
-              ...bookAgain(a),
+              ...bookAgain(a, t),
               template: {ref: 'booking-cancelled', variables: {invitee_name: inviteeName, event: loaded.title, when, reason}},
             }
           : {
@@ -745,7 +763,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
                 ...tellGuests,
                 ...anotherTime(a, t),
               ].join('\n'),
-              ...bookAgain(a),
+              ...bookAgain(a, t),
             }
       );
     }
@@ -788,6 +806,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
         ].join('\n'),
         links: calendarLinks(loaded, link?.token ?? null),
         path: link?.path,
+        button: bookingButton(loaded),
       });
     }
     notices.push(...movedNotices(loaded, hostWhen));
@@ -799,8 +818,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
       language,
       subject: t('mail.missed.subject', {title: loaded.title}),
       key: `${keyBase}-invitee`,
-      text: [hiLine(loaded, inviteeName), '', t('mail.missed', {title: loaded.title, when}), ...anotherTime(a, t)].join('\n'),
-      ...bookAgain(a),
+      text: [hiLine(loaded, inviteeName), '', t('mail.missed', {title: loaded.title, when}), ...(a.oneOff ? [] : ['', t('mail.missed.again')])].join('\n'),
+      ...bookAgain(a, t),
     });
   }
   if (!notices.length) return;
@@ -822,6 +841,9 @@ export const requestToken = (bookingId: number) => signedToken(`${bookingId}:req
 type RequestEnd = 'declined' | 'withdrawn' | 'not_answered';
 /** A request that never became a booking. */
 export const isRequestEnd = (reason: string | null): reason is RequestEnd => reason === 'declined' || reason === 'withdrawn' || reason === 'not_answered';
+/** Never confirmed: a request that ended, or a time nobody paid for. Its client isn't told the host's number, link or hidden address. */
+export const neverBooked = (b: {status: string; cancelReason: string | null}): boolean =>
+  b.status === 'PENDING_PAYMENT' || b.status === 'PENDING_APPROVAL' || (b.status === 'CANCELLED' && (isRequestEnd(b.cancelReason) || b.cancelReason === 'payment_timeout' || b.cancelReason === 'payment_failed' || b.cancelReason === 'paid_slot_taken'));
 
 /** `When: …`, or the several times the client offered, one a line. */
 const timesLines = (booking: Loaded['booking'], timeZone: string, offered: string, language?: ClientLanguage): string[] => {
@@ -859,6 +881,7 @@ async function sendRequestSent(db: PrismaClient, loaded: Loaded, at: {when: stri
             t('mail.takeBack'),
           ].join('\n'),
           path: managePath(token),
+          button: t('mail.open.request'),
         },
         `request ${booking.id}`
       );
@@ -936,7 +959,7 @@ async function remindOfRequests(db: PrismaClient, now: Date): Promise<void> {
 }
 
 /** What a client with an approved booking reads: that it is still to be paid, by when, and what it costs (when that can be read). */
-async function payNotice(db: PrismaClient, loaded: Loaded, token: string, reminder: boolean): Promise<Pick<Notice, 'subject' | 'text' | 'path' | 'contact' | 'language'>> {
+async function payNotice(db: PrismaClient, loaded: Loaded, token: string, reminder: boolean): Promise<Pick<Notice, 'subject' | 'text' | 'path' | 'button' | 'contact' | 'language'>> {
   const {booking, inviteeName, contact, language} = loaded;
   const {t, own} = language;
   const due = booking.priceKey ? await dueOf(db, baseUrl(), booking.priceKey) : null;
@@ -958,6 +981,7 @@ async function payNotice(db: PrismaClient, loaded: Loaded, token: string, remind
       t('mail.takeBack'),
     ].join('\n'),
     path: managePath(token),
+    button: t('mail.open.pay'),
   };
 }
 
@@ -1018,7 +1042,7 @@ async function sendNotPaid(db: PrismaClient, loaded: Loaded, at: {when: string; 
         subject: t('mail.notBooked.subject', {title: loaded.title}),
         key: `booking-${booking.id}-not-paid-invitee`,
         text: [hiLine(loaded, inviteeName), '', own('mail.notPaid', {title: loaded.title, when: at.when}), '', t(a.oneOff ? 'mail.notBooked' : 'mail.notBookedAgain')].join('\n'),
-        ...bookAgain(a),
+        ...bookAgain(a, t),
       },
       `not paid ${booking.id}`
     );
@@ -1075,7 +1099,7 @@ async function sendRequestEnded(db: PrismaClient, loaded: Loaded, end: RequestEn
           '',
           t(a.oneOff ? 'mail.notBooked' : 'mail.notBookedAgain'),
         ].join('\n'),
-        ...bookAgain(a),
+        ...bookAgain(a, t),
         template: {ref: `booking-${end}${reason ? '-reason' : ''}`, variables: {invitee_name: inviteeName, event: loaded.title, ...(many ? {} : {when: at.when}), ...(reason ? {reason} : {})}},
       },
       `${end} notice ${booking.id}`
@@ -1159,7 +1183,7 @@ async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string;
   const {t, own} = language;
   const a = booking.appointment;
   const host = hosts[0];
-  const change = changeKind(a);
+  const change = changeKind(a, booking.startsAt);
   if (inviteeEmail && host) {
     const link = await laterLink(loaded);
     await trySend(
@@ -1177,6 +1201,7 @@ async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string;
           ...(link ? ['', changeLine(loaded)] : change ? ['', t(`mail.toChange.${change}`)] : []),
         ].join('\n'),
         path: link?.path,
+        button: bookingButton(loaded),
       },
       `handover notice ${booking.id}`
     );
@@ -1191,16 +1216,20 @@ async function settleChanges(db: PrismaClient, booking: Loaded['booking']): Prom
   await db.booking.updateMany({where: {id: booking.id, version: booking.version}, data: {handedFromHostId: null, placeChanged: 0}});
 }
 
-/** Under a confirmation: what its link lets them change, and until when. Never a promise the service doesn't keep. */
-export const changeLine = (loaded: Loaded): string => {
+/** Under a confirmation: what its link lets them change, and until when. Never a promise the service doesn't keep. `startsAt`: of a set, its last one. */
+export const changeLine = (loaded: Loaded, startsAt = loaded.booking.startsAt): string => {
   const a = loaded.booking.appointment;
   const {t, own} = loaded.language;
-  const what = changeKind(a);
+  const what = changeKind(a, startsAt);
   return what ? t(`mail.change.${what}`, {window: changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin, t)}) : own('mail.change.host');
 };
 
+/** The button of an email that opens the booking: what can be done there. `startsAt`: of a set, its last one. */
+export const bookingButton = ({booking, language: {t}}: Pick<Loaded, 'booking' | 'language'>, startsAt = booking.startsAt): string =>
+  t(changeKind(booking.appointment, startsAt) === 'both' ? 'mail.open.change' : 'mail.open.booking');
+
 /** Back to the service's page, and the line that says so: not after a one-off meeting, whose page is only its link's. */
-export const bookAgain = (a: {oneOff: boolean; slug: string}): {path?: string} => (a.oneOff ? {} : {path: `/book/${a.slug}/`});
+export const bookAgain = (a: {oneOff: boolean; slug: string}, t: ClientLanguage['t']): {path?: string; button?: string} => (a.oneOff ? {} : {path: `/book/${a.slug}/`, button: t('manage.bookAgain')});
 export const anotherTime = (a: {oneOff: boolean}, t: ClientLanguage['t']): string[] => (a.oneOff ? [] : ['', t('mail.again')]);
 
 /** Which of the texts about a changed place it takes. */
@@ -1229,7 +1258,7 @@ async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: str
   const a = booking.appointment;
   const where = locationOf(booking);
   const kind = placeKind(where);
-  const change = changeKind(a);
+  const change = changeKind(a, booking.startsAt);
   if (inviteeEmail) {
     const link = await laterLink(loaded);
     await trySend(
@@ -1249,6 +1278,7 @@ async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: str
           ...(booking.guests.length ? ['', own('mail.tellGuests')] : []),
         ].join('\n'),
         path: link?.path,
+        button: bookingButton(loaded),
       },
       `place notice ${booking.id}`
     );
@@ -1341,6 +1371,7 @@ export async function sendMoveAsk(db: PrismaClient, bookingId: number, from: str
         t('mail.askMoveNote'),
       ].join('\n\n'),
       path: managePath(token),
+      button: bookingButton(loaded),
       template: {
         ref: message ? 'booking-ask-move-message' : 'booking-ask-move',
         variables: {
@@ -1389,7 +1420,7 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
           t('mail.paidLateNote'),
           ...anotherTime(a, t),
         ].join('\n'),
-        ...bookAgain(a),
+        ...bookAgain(a, t),
       },
       `refund notice ${booking.id}`
     );
@@ -1491,6 +1522,7 @@ export async function resendLink(db: PrismaClient, bookingId: number): Promise<'
       ].join('\n'),
       links: calendarLinks(loaded, token),
       path: managePath(token),
+      button: bookingButton(loaded),
     });
     return 'sent';
   } catch (error) {

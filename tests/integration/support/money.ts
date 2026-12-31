@@ -17,7 +17,7 @@ const STRIPE = 'https://api.stripe.com/v1';
 const KEYS = {STRIPE_SECRET_KEY: 'sk_test_fakeStripeKey0001', STRIPE_WEBHOOK_SECRET: 'whsec_fakeStripeSigningSecret'};
 const vars = env as Record<string, string | undefined>;
 
-export type FakePrice = {key: string; name: string; amountCents: number; currency: string; interval?: string};
+export type FakePrice = {key: string; name: string; amountCents: number; currency: string; interval?: string; trialDays?: number};
 interface Session {
   id: string;
   ref: string;

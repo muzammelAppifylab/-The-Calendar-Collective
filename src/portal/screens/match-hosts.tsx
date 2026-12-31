@@ -2,7 +2,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
 import type {AppointmentSummary} from '../../lib/booking';
-import {byKind, type MatchDetail, type MatchSettings, type Nobody, sameTag, TAG_LIMITS as L} from '../../lib/host-tags';
+import {byKind, kindWords, type MatchDetail, type MatchSettings, type Nobody, sameTag, TAG_LIMITS as L} from '../../lib/host-tags';
 import {ApiError} from '../api';
 import {useMe} from '../shared';
 import {matchQuery, tagApi} from '../tag-api';
@@ -80,7 +80,7 @@ export function MatchHostsDrawer({service, onClose, readOnly}: {service: Appoint
         return (
         <div key={k.kind}>
           <Button variant="secondary" icon="plus" pending={ask.isPending && ask.variables === k.kind} pendingLabel="Adding the question…" disabled={ask.isPending} onClick={() => ask.mutate(k.kind)}>
-            Ask clients which {k.kind.toLowerCase()} they want
+            Ask clients which {kindWords(k.kind)} they want
           </Button>
           <p className="muted">
             They choose from: {k.tags.map(t => t.name).join(', ')}, or “No preference”.
@@ -123,7 +123,7 @@ export function MatchHostsDrawer({service, onClose, readOnly}: {service: Appoint
           </>
         )
       }>
-      {detail.error ? (
+      {detail.isLoadingError ? (
         <ErrorNote error={detail.error} title="This could not load" />
       ) : !saved ? (
         <LoadingBlock rows={4} />

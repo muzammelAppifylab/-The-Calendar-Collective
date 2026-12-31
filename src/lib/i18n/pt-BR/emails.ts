@@ -2,7 +2,12 @@ import type {emails as source} from '../en/emails';
 import type {Same} from '../translate';
 
 export const emails: Same<typeof source> = {
-  'mail.open': 'Abrir',
+  'mail.open.change': 'Mudar ou cancelar',
+  'mail.open.booking': 'Ver seu agendamento',
+  'mail.open.request': 'Ver seu pedido',
+  'mail.open.pay': 'Concluir o pagamento',
+  'mail.open.wait': 'Ver seu lugar',
+  'mail.open.meeting': 'Ver a reunião',
   'mail.hi': 'Olá, {name}!',
   'mail.hiThere': 'Olá!',
   'mail.hello': 'Olá!',
@@ -21,6 +26,7 @@ export const emails: Same<typeof source> = {
   'mail.map': 'Abrir no mapa: {link}',
   'mail.whereAsk': 'Onde: presencial (vamos informar o local).',
   'mail.callHost': 'Telefone: ligue para {number}.',
+  'mail.callLater': 'Telefone: você liga para nós. Você recebe o número quando a reserva for confirmada.',
   'mail.hostCallsOn': 'Telefone: ligamos para o seu número com final {digits}.',
   'mail.hostCalls': 'Telefone: ligamos para você.',
   'mail.join': 'Entrar: {link}',
@@ -65,6 +71,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled': 'Seu agendamento de {title} para {when} foi cancelado.',
   'mail.cancelledByHost': 'Tivemos de cancelar o seu agendamento de {title} para {when}.',
   'mail.refund': 'Seu pagamento será reembolsado.',
+  'mail.slotBack': 'Seu crédito volta para o seu pacote.',
   'mail.fileCancels': 'Se você o adicionou ao seu calendário, o arquivo de calendário do seu e-mail de confirmação agora o cancela.',
   'mail.tellGuests': 'Não enviamos e-mail para quem ia com você: avise essas pessoas, por favor.',
   'mail.tellGuestsFile': 'Não enviamos e-mail para quem ia com você: avise essas pessoas, por favor. Os arquivos de calendário delas já mostram a mudança.',
@@ -77,7 +84,8 @@ export const emails: Same<typeof source> = {
   'mail.fileMovedChange': 'O arquivo de calendário do seu e-mail de confirmação já tem o novo horário. Para mudar de novo, use o link do seu e-mail de confirmação.',
 
   'mail.missed.subject': 'Sentimos sua falta: {title}',
-  'mail.missed': 'Registramos que você não compareceu: {title}, {when}.',
+  'mail.missed': 'Sentimos sua falta: {title}, {when}.',
+  'mail.missed.again': 'Se aconteceu algum imprevisto, você pode agendar de novo quando quiser.',
   'mail.mistake.subject': 'Erro nosso: {title}',
   'mail.mistake': 'Avisamos que você não tinha comparecido: {title}, {when}. O erro foi nosso e já foi corrigido. Você não precisa fazer nada.',
 
@@ -127,6 +135,7 @@ export const emails: Same<typeof source> = {
     other: 'Seus {count} agendamentos de {title} estão confirmados.',
   },
   'mail.set.link': 'O link deste e-mail mostra todos: altere um ou cancele todos os que restam.',
+  'mail.set.linkOnly': 'O link deste e-mail mostra todos.',
   'mail.set.calendar': 'Adicionar todos ao seu calendário (Apple, Outlook)',
   'mail.set.cancelled.subject': {one: 'Cancelado: {count} agendamento', many: 'Cancelados: {count} agendamentos', other: 'Cancelados: {count} agendamentos'},
   'mail.set.cancelled': {one: 'Seu agendamento foi cancelado.', many: 'Seus {count} agendamentos foram cancelados.', other: 'Seus {count} agendamentos foram cancelados.'},

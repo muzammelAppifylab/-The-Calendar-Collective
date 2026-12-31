@@ -4,7 +4,7 @@ import '../../src/server/background';
 import {BOOKING_LIMITS as L, type MyBooking} from '../../src/lib/booking';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** "Your bookings" as a calendar: my own bookings on a range of days (`GET /site-api/bookings/mine?from=&to=&tz=`), against a real Postgres. */
 
@@ -28,6 +28,7 @@ describe.skipIf(!DATABASE_URL)('my bookings calendar (integration, real Postgres
     ben = await signedIn(app, 'ben@example.test', undefined, '203.0.113.3');
     await signedIn(app, 'host@example.test', undefined, '203.0.113.4');
     [anaId, benId, hostId] = [await userId('ana@example.test'), await userId('ben@example.test'), await userId('host@example.test')];
+    await letHost(hostId);
     const weeklyHours = Array.from({length: 7}, (_, weekday) => ({weekday, start: '00:00', end: '24:00'}));
     const made = await owner.post('/site-api/appointments/manage', {title: 'Haircut', durationMin: 30, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', visibility: 'PUBLIC', weeklyHours, questions: [], hostId});
     expect(made.status, JSON.stringify(made.json)).toBe(201);

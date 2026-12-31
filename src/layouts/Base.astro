@@ -243,6 +243,13 @@ const structured = indexable
           <BrandMark site={site} />
           <span data-brand-text={schedulingBy}>{schedulingBy.replace('{name}', () => name)}</span>
         </a>
+        {/* No site menu to find it in (it isn't translated). Never with a secret in the address: `back` would carry it. */}
+        {language && !language.plain && !secretInUrl && !backendOnly && (
+          <>
+            <a href={`/account/login/?next=${back}`} data-guest-only hidden={viewer.state === 'user'} data-astro-prefetch>{language.t('form.signIn')}</a>
+            <a href="/dashboard/my-bookings" data-user-only hidden={viewer.state !== 'user'}>{language.t('checkout.bookings')}</a>
+          </>
+        )}
         {privacyUrl && <a href={privacyUrl} rel="noopener noreferrer" target="_blank">{language ? language.t('page.privacy') : 'Privacy'}</a>}
         {language && language.langs.length > 1 && (languageSave || !language.kept) && <LanguageSelect language={language} save={languageSave} />}
       </footer>

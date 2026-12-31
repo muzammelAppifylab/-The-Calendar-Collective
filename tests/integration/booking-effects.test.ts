@@ -359,8 +359,10 @@ describe.skipIf(!DATABASE_URL)('booking effects (integration, real Postgres)', (
     expect(await runEffectsJob(db, {})).toMatchObject({done: 1, failed: 0});
     expect(await syncOf(booking.id)).toMatchObject({status: 'active', externalId: '1001', lastError: null});
     expect(await queued()).toEqual([]);
-    // Still one confirmation.
-    expect(emails.filter(e => e.to === 'maria@example.test' && e.subject === 'Confirmed: Intro call')).toHaveLength(1);
+    // Still one confirmation; its button says what the link is for.
+    const confirmed = emails.filter(e => e.to === 'maria@example.test' && e.subject === 'Confirmed: Intro call');
+    expect(confirmed).toHaveLength(1);
+    expect(confirmed[0]!.html).toContain('>Change or cancel</a>');
   });
 
   it('joining: a token opens only its own booking’s meeting, only while live and confirmed; another token or a bad one is refused', async () => {

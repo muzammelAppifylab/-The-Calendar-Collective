@@ -67,7 +67,7 @@ export function OtherLanguages({parts, errors, readOnly = false, alone = false}:
         <p className="muted">Write what clients read in {langs.length > 1 ? 'each language' : englishName(lang)}. Leave a text empty and they read what you typed above.</p>
         {langs.length > 1 && (
           <Field id="own-language" label="Language">
-            <Select id="own-language" value={lang} onChange={event => setChosen(event.target.value as Lang)} options={langs.map(l => ({value: l, label: `${englishName(l)} (${languageOf(l).name})`}))} />
+            <Select id="own-language" data-view-only value={lang} onChange={event => setChosen(event.target.value as Lang)} options={langs.map(l => ({value: l, label: `${englishName(l)} (${languageOf(l).name})`}))} />
           </Field>
         )}
         <ReadOnlyFields readOnly={readOnly}>

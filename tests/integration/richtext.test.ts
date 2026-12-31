@@ -3,7 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import '../../src/server/background';
 import type {Prisma} from '../../src/generated/prisma/client';
 import {app} from '../../src/server/app';
-import {Browser, configureEnv, DATABASE_URL, db, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, letHost, resetDatabase, signedIn, userId} from './support/harness';
 
 /** A formatted description: whole on its booking page, plain words in every list, whatever language it is in. */
 
@@ -28,6 +28,7 @@ describe.skipIf(!DATABASE_URL)('formatted descriptions (integration, real Postgr
     await resetDatabase();
     await signedIn(app, 'maya@example.test', undefined, '203.0.113.1');
     maya = await userId('maya@example.test');
+    await letHost(maya);
     await db.hostProfile.upsert({where: {userId: maya}, create: {userId: maya, slug: 'maya', timezone: 'UTC'}, update: {slug: 'maya'}});
   });
 

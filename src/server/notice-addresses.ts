@@ -20,6 +20,7 @@ export async function askAddress(row: {id: number; email: string; askedAt: Date}
       key: `notice-address-${row.id}-${row.askedAt.getTime()}`,
       text: ['{{site}} wants to send emails about its bookings to this address.', '', 'If that is right, open the link and press the button. If not, ignore this email: nothing more is sent.'].join('\n'),
       path: `/confirm-address/${ref}/`,
+      button: 'Confirm this address',
       template: {ref: 'notice-address', variables: {site}},
     });
     return 'sent';

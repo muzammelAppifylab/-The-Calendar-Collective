@@ -2,7 +2,12 @@ import type {emails as source} from '../en/emails';
 import type {Same} from '../translate';
 
 export const emails: Same<typeof source> = {
-  'mail.open': 'খুলুন',
+  'mail.open.change': 'সময় বদলান বা বাতিল করুন',
+  'mail.open.booking': 'আপনার বুকিং দেখুন',
+  'mail.open.request': 'আপনার অনুরোধ দেখুন',
+  'mail.open.pay': 'টাকা দেওয়া শেষ করুন',
+  'mail.open.wait': 'তালিকায় আপনার জায়গা দেখুন',
+  'mail.open.meeting': 'মিটিং দেখুন',
   'mail.hi': 'প্রিয় {name},',
   'mail.hiThere': 'শুভেচ্ছা নিন,',
   'mail.hello': 'শুভেচ্ছা নিন,',
@@ -21,6 +26,7 @@ export const emails: Same<typeof source> = {
   'mail.map': 'ম্যাপে খুলুন: {link}',
   'mail.whereAsk': 'কোথায়: সরাসরি (জায়গাটি আপনার {@host} জানাবেন)।',
   'mail.callHost': 'ফোন: আপনার {@host}কে {number} নম্বরে কল করুন।',
+  'mail.callLater': 'ফোন: আপনি আপনার {@host}কে কল করবেন। বুকিং নিশ্চিত হলে নম্বরটি পাবেন।',
   'mail.hostCallsOn': 'ফোন: আপনার {@host} আপনার {digits} দিয়ে শেষ হওয়া নম্বরে কল করবেন।',
   'mail.hostCalls': 'ফোন: আপনার {@host} আপনাকে কল করবেন।',
   'mail.join': 'যোগ দিন: {link}',
@@ -65,6 +71,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled': 'আপনার বুকিং বাতিল হয়েছে: {title}, {when}।',
   'mail.cancelledByHost': 'আপনার {@host} এই বুকিংটি বাতিল করেছেন: {title}, {when}।',
   'mail.refund': 'আপনার টাকা ফেরত দেওয়া হবে।',
+  'mail.slotBack': 'আপনার ক্রেডিট আপনার প্যাকেজে ফেরত যাবে।',
   'mail.fileCancels': 'বুকিংটি ক্যালেন্ডারে যোগ করে থাকলে, নিশ্চিতকরণ ইমেইলের ক্যালেন্ডার ফাইলটি এখন সেটি বাতিল করে দেয়।',
   'mail.tellGuests': 'আমরা আপনার {@guests}দের ইমেইল করি না: অনুগ্রহ করে তাঁদের জানিয়ে দিন।',
   'mail.tellGuestsFile': 'আমরা আপনার {@guests}দের ইমেইল করি না: অনুগ্রহ করে তাঁদের জানিয়ে দিন। তাঁদের ক্যালেন্ডার ফাইলেও এখন এই পরিবর্তন আছে।',
@@ -77,7 +84,8 @@ export const emails: Same<typeof source> = {
   'mail.fileMovedChange': 'নিশ্চিতকরণ ইমেইলের ক্যালেন্ডার ফাইলে এখন নতুন সময়টি আছে। আবার বদলাতে নিশ্চিতকরণ ইমেইলের লিংক ব্যবহার করুন।',
 
   'mail.missed.subject': 'আপনাকে পাইনি: {title}',
-  'mail.missed': 'আপনি আসেননি বলে লেখা হয়েছে: {title}, {when}।',
+  'mail.missed': 'আপনাকে পাইনি: {title}, {when}।',
+  'mail.missed.again': 'কোনো অসুবিধা হয়ে থাকলে যখন ইচ্ছা আবার বুক করতে পারবেন।',
   'mail.mistake.subject': 'আমাদের ভুল: {title}',
   'mail.mistake': 'আমরা জানিয়েছিলাম যে আপনি আসেননি: {title}, {when}। এটি আমাদের ভুল ছিল এবং ঠিক করা হয়েছে। আপনাকে কিছু করতে হবে না।',
 
@@ -119,6 +127,7 @@ export const emails: Same<typeof source> = {
   'mail.set.confirmed': {one: 'আপনার {count}টি বুকিং নিশ্চিত হয়েছে।', other: 'আপনার {count}টি বুকিং নিশ্চিত হয়েছে।'},
   'mail.set.confirmedOf': {one: 'আপনার {count}টি বুকিং নিশ্চিত হয়েছে: {title}।', other: 'আপনার {count}টি বুকিং নিশ্চিত হয়েছে: {title}।'},
   'mail.set.link': 'এই ইমেইলের লিংকে সবগুলো দেখা যাবে: একটি বদলান, অথবা বাকি সবগুলো বাতিল করুন।',
+  'mail.set.linkOnly': 'এই ইমেইলের লিংকে সবগুলো দেখা যাবে।',
   'mail.set.calendar': 'সবগুলো আপনার ক্যালেন্ডারে যোগ করুন (Apple, Outlook)',
   'mail.set.cancelled.subject': {one: 'বাতিল হয়েছে: {count}টি বুকিং', other: 'বাতিল হয়েছে: {count}টি বুকিং'},
   'mail.set.cancelled': {one: 'আপনার {count}টি বুকিং বাতিল হয়েছে।', other: 'আপনার {count}টি বুকিং বাতিল হয়েছে।'},

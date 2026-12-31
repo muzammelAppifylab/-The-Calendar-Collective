@@ -52,7 +52,8 @@ const whyQuery = validator('query', (value, c) => {
   const raw = typeof value.start === 'string' && value.start.length <= 40 ? value.start : '';
   const start = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(raw) ? new Date(raw) : null;
   if (!service) return c.json(problem('not_found', 'No such service.'), 404);
-  if (!start || Number.isNaN(start.getTime()) || Math.abs(start.getTime() - Date.now()) > AHEAD_MS) return c.json(problem('invalid_input', 'Choose a day and a time.'), 422);
+  if (!start || Number.isNaN(start.getTime())) return c.json(problem('invalid_input', 'Choose a day and a time.'), 422);
+  if (Math.abs(start.getTime() - Date.now()) > AHEAD_MS) return c.json(problem('invalid_input', start.getTime() < Date.now() ? 'This time has passed.' : 'That day is too far ahead. Choose an earlier one.'), 422);
   // The page's times are whole minutes.
   start.setUTCSeconds(0, 0);
   return {service, start, duration: idOf(value.duration), host: value.hostId ? (idOf(value.hostId) ?? -1) : null};

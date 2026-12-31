@@ -366,6 +366,33 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
     ]);
   });
 
+  it('bookings end with their money: the screen’s words, then only what was really paid, given back and owed, as numbers', async () => {
+    const a = await appointment('Intro call', hostId);
+    const paid = {priceKey: 'cut', checkoutId: 'x'};
+    const cases: [object, string[]][] = [
+      [paid, ['$30.00, paid online', '30.00', '', '', 'USD']],
+      [{...paid, partRefundMinor: 1000, partRefundCurrency: 'USD'}, ['$30.00, paid online', '30.00', '10.00', '', 'USD']],
+      [{...paid, status: 'CANCELLED', refundedAt: new Date()}, ['$30.00, refunded', '30.00', '30.00', '', 'USD']],
+      [{...paid, status: 'CANCELLED', needsRefund: true, partRefundMinor: 1000, partRefundCurrency: 'USD'}, ['$30.00, paid online', '30.00', '10.00', '20.00', 'USD']],
+      [{...paid, status: 'CANCELLED', cancelReason: 'payment_failed'}, ['Not paid', '', '', '', '']],
+      [{priceKey: 'cut', createdById: hostId}, ['Not paid online', '', '', '', '']],
+      [{priceKey: 'cut', dueMinor: 4500, dueCurrency: 'USD'}, ['To pay at the location: $45.00', '', '', '', '']],
+      [{priceKey: 'cut', dueMinor: 4500, dueCurrency: 'USD', duePaidAt: new Date(), duePaidHow: 'cash'}, ['$45.00, paid at the location', '45.00', '', '', 'USD']],
+      [{}, ['Free', '', '', '', '']],
+    ];
+    for (const [i, [data]] of cases.entries()) {
+      const startsAt = new Date(Date.now() - (i + 2) * HOUR);
+      const checkoutId = 'checkoutId' in data ? {checkoutId: `pcs_${i}`} : {};
+      if (checkoutId.checkoutId) await db.order.create({data: {checkoutId: checkoutId.checkoutId, priceKey: 'cut', status: 'paid', amountCents: 3000, currency: 'USD'}});
+      await db.booking.create({data: {appointmentId: a, startsAt, endsAt: new Date(startsAt.getTime() + 30 * 60_000), email: `m${i}@example.test`, status: 'CONFIRMED', ...data, ...checkoutId}});
+    }
+    const made = await owner.post('/site-api/exports', {kind: 'bookings', filter: {when: 'all', tz: 'UTC'}});
+    const [header, ...rows] = parseCsv((await fileText((made.json.export as ExportStatus).id)).slice(1));
+    expect(header!.slice(-5)).toEqual(['Payment', 'Paid', 'Refunded', 'Refund owed', 'Currency']);
+    const byEmail = new Map(rows.map(r => [r[header!.indexOf('Email')], r.slice(-5)]));
+    expect(cases.map((_, i) => byEmail.get(`m${i}@example.test`))).toEqual(cases.map(([, cells]) => cells));
+  });
+
   it('contacts: people who haven’t booked, their company, lists and own fields too; the filter holds; importing the file back changes nothing', async () => {
     const make = async (part: string, body: object) => (await owner.post(`/site-api/contacts/setup/${part}`, body)).json.id as number;
     await make('fields', {name: 'Budget', kind: 'number'});

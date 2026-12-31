@@ -2,6 +2,7 @@ import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
 import {emailRefusal} from '../../lib/booking-page';
+import {dateTag} from '../../lib/i18n/dates';
 import {CONNECT_LIMITS, WAIT_LIMITS as L} from '../../lib/instant';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
@@ -81,8 +82,13 @@ export const waitlistRoutes = new Hono()
     if (daysBetween(dateIn(new Date(), a.timezone), input.until) < 0) fields.until = t('err.dayPassed');
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
     if (await isBlocked(db, email)) return c.json(problem('not_allowed', t('err.blocked')), 403);
-    const [free] = await openTimes(db, a, input.from, input.until);
-    if (free) return c.json({...problem('times_free', t('err.timesFree')), start: free.start}, 409);
+    const free = await openTimes(db, a, input.from, input.until);
+    if (free.length) {
+      // Which days, so they can ask for the full ones: a few are enough.
+      const days = [...new Set(free.map(s => dateIn(new Date(s.start), a.timezone)))];
+      const said = days.slice(0, 5).map(d => new Date(`${d}T00:00:00Z`).toLocaleDateString(dateTag(t), {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'}));
+      return c.json({...problem('times_free', t('err.timesFree', {days: `${said.join(t('comma'))}${days.length > 5 ? '…' : ''}`})), start: free[0]!.start}, 409);
+    }
     const id = await joinList(db, {appointmentId: a.id, name, email: email!, timezone: input.timezone, from: input.from, until: input.until, locale: localeOf(c, settings)});
     if (!id) return c.json(problem('list_full', t('err.listFull')), 409);
     if (signedIn) return c.json({path: await waitPath(id)}, 201);

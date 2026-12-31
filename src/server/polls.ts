@@ -7,6 +7,7 @@ import {guestLinks} from './booking-guests';
 import {formatWhen, PLATFORM_MEETING, sendNotice, whenTag} from './booking-notices';
 import {maskEmail} from './booking-queries';
 import {bookingLanguage} from './client-language';
+import {bookableHosts} from './host-people';
 import {appointmentLocationSelect, bookingLocationOf, locationsOf, locationsSelect, legacySelect} from './locations';
 import {hostNameFor} from './owner-address';
 import {limitSelect, limitsOf, type LiveAppointment, tripOf, tripSelect} from './routes/appointments';
@@ -192,12 +193,12 @@ export async function pollDetail(db: PrismaClient, p: PollRow, fullEmails: boole
 
 /**
  * The host's own usual hours as a service that doesn't exist yet (id 0), to offer free times of: their default schedule, or
- * Monday to Friday, 9 to 5, in `timezone`. Null: no such active person. Two small reads.
+ * Monday to Friday, 9 to 5, in `timezone`. Null: nobody who can host (host-people.ts). Three small reads.
  */
-export async function hostHours(db: Pick<PrismaClient, 'user' | 'availabilitySchedule' | 'hostProfile'>, hostId: number, durationMin: number, timezone: string): Promise<LiveAppointment | null> {
+export async function hostHours(db: Pick<PrismaClient, '$queryRaw' | 'availabilitySchedule' | 'hostProfile'>, hostId: number, durationMin: number, timezone: string): Promise<LiveAppointment | null> {
   const since = new Date(Date.now() - 2 * 86_400_000);
-  const [user, schedule, profile] = await Promise.all([
-    db.user.findFirst({where: {id: hostId, status: 'active'}, select: {name: true}}),
+  const [[user], schedule, profile] = await Promise.all([
+    bookableHosts(db, [hostId]),
     db.availabilitySchedule.findFirst({
       where: {ownerId: hostId, isDefault: true},
       select: {
@@ -382,7 +383,7 @@ export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<
         subject: t(off ? 'mail.cancelled.subject' : moved ? 'mail.poll.moved.subject' : 'mail.poll.set.subject', {title: '{{title}}'}),
         text: lines.join('\n\n'),
         key: `poll-vote-${r.id}-${r.news.replace(':', '-')}`,
-        ...(path && own && !off ? {path: `${path}#${own}`} : {}),
+        ...(path && own && !off ? {path: `${path}#${own}`, button: t('mail.open.meeting')} : {}),
         template: {ref: `poll-${off ? 'cancelled' : moved ? 'moved' : r.on_it ? 'chosen' : comes ? 'chosen-extra' : 'chosen-other'}`, variables: {name: r.name, title: r.title, when: formatWhen(r.starts_at, r.timezone, whenTag(language)), where}},
       });
       return true;

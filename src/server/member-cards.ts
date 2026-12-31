@@ -55,6 +55,7 @@ export async function membershipCards(db: PrismaClient, requestUrl: string, who:
     subscriptionId: r.subscription_id,
     name: names.get(r.price_key) ?? 'Membership',
     state: !r.open ? 'over' : r.ends ? 'ending' : r.status === 'past_due' ? 'past_due' : 'open',
+    ...(r.open && !r.ends && r.status === 'trialing' ? {trial: true as const} : {}),
     renewsAt: r.renews?.toISOString() ?? null,
     endsAt: r.ends?.toISOString() ?? null,
     theirs: r.theirs,
@@ -65,10 +66,13 @@ export async function membershipCards(db: PrismaClient, requestUrl: string, who:
   }));
 }
 
-/** What the plans are called: in the catalogue now, else as a service kept them (the catalogue can't be read, or it is no longer sold). */
+/** What the plans are called: a package's price by the package (the one on sale, when several have it); else in the catalogue now, else as a service kept them (the catalogue can't be read, or it is no longer sold). */
 async function planNames(db: PrismaClient, requestUrl: string, keys: string[]): Promise<Map<string, string>> {
-  const catalogue = await listPrices(requestUrl, {ttlSeconds: 60}).catch(() => null);
-  const names = new Map((catalogue?.ok ? catalogue.data.prices : []).map(p => [p.key, p.name]));
+  const [catalogue, packages] = await Promise.all([
+    listPrices(requestUrl, {ttlSeconds: 60}).catch(() => null),
+    db.package.findMany({where: {priceKey: {in: keys}}, orderBy: [{onSale: 'asc'}, {id: 'asc'}], take: 100, select: {priceKey: true, name: true}}),
+  ]);
+  const names = new Map([...(catalogue?.ok ? catalogue.data.prices : []).map(p => [p.key, p.name] as const), ...packages.map(p => [p.priceKey, p.name] as const)]);
   if (keys.every(k => names.has(k))) return names;
   const kept = await db.appointment.findMany({where: {OR: [{membersOnly: true}, {memberFree: true}]}, select: {memberPlans: true}, orderBy: {id: 'asc'}, take: SERVICES});
   return new Map([...kept.flatMap(a => plansOf(a.memberPlans).map(p => [p.key, p.name] as const)), ...names]);

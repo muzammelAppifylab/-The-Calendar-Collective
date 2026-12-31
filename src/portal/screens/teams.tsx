@@ -170,7 +170,7 @@ function TeamDrawer({id, onClose}: {id: number | 'new' | null; onClose: () => vo
           </Button>
         </>
       }>
-      {team.error ? (
+      {team.isLoadingError ? (
         <ErrorNote error={team.error} title="The team could not load" />
       ) : loading ? (
         <LoadingBlock rows={4} />

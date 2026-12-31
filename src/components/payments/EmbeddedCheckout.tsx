@@ -1,8 +1,11 @@
-import {loadStripe, type Stripe, type StripeElementLocale, type StripeElements} from '@stripe/stripe-js';
+import type {Stripe, StripeElementLocale, StripeElements} from '@stripe/stripe-js';
+// `pure`: Stripe's script loads when its form is shown, not with every checkout page (whose CSP may not allow it).
+import {loadStripe} from '@stripe/stripe-js/pure';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {ALREADY_PAID_CODE, type CheckoutError, type CheckoutResult, CheckoutSession, type CheckoutState, NOT_LOADED, type PaymentStep, TRIAL_USED_CODE, TRIAL_USED_MESSAGE} from '../../lib/checkout-session';
 import {siteCheckoutTransport} from '../../lib/checkout-transport';
+import {siteFetch} from '../../platform/browser';
 
 /**
  * BROWSER: the checkout ON this site (docs/agent/payments.md), mounted by
@@ -30,6 +33,8 @@ export interface EmbeddedCheckoutProps {
   payLabel?: string;
   /** What it says, on a page in another language; none = English. */
   words?: CheckoutWords;
+  /** It pays for a booking: looked at again before Stripe charges, as staff may have confirmed it without the payment. */
+  booking?: boolean;
   /** The page's language, for the provider's own form; none = the browser's. */
   lang?: string;
 }
@@ -57,6 +62,7 @@ const ENGLISH = {
   notLoaded: NOT_LOADED,
   notOpened: 'Checkout did not open. Try again.',
   already: 'This has already been paid.',
+  noNeed: 'You’re booked already. There is nothing left to pay here.',
   trialUsed: TRIAL_USED_MESSAGE,
 };
 export type CheckoutWords = Record<keyof typeof ENGLISH, string>;
@@ -119,7 +125,7 @@ export default function EmbeddedCheckout(props: EmbeddedCheckoutProps) {
       </p>
     );
   }
-  if (step?.kind === 'element') return <ElementForm step={step} payLabel={payLabel} words={words} lang={props.lang} />;
+  if (step?.kind === 'element') return <ElementForm step={step} payLabel={payLabel} words={words} lang={props.lang} bookingCheckout={props.booking ? props.result?.id : undefined} />;
   if (state.status === 'redirecting' && step?.kind === 'window') {
     return (
       <div className="embedded-checkout" aria-live="polite">
@@ -174,7 +180,16 @@ export default function EmbeddedCheckout(props: EmbeddedCheckoutProps) {
   );
 }
 
-function ElementForm({step, payLabel, words, lang}: {step: Extract<PaymentStep, {kind: 'element'}>; payLabel: string; words: CheckoutWords; lang?: string}) {
+/** The booking this checkout is for is confirmed without it. No answer in time: the payment goes on, and is owed back if it wasn't needed. */
+async function isSettled(id: string): Promise<boolean> {
+  const answer = await siteFetch(`/site-api/checkout/${encodeURIComponent(id)}`, {headers: {accept: 'application/json'}, signal: AbortSignal.timeout(4000)})
+    .then(res => (res.ok ? (res.json() as Promise<{settled?: boolean}>) : null))
+    .catch(() => null);
+  return answer?.settled === true;
+}
+
+/** `bookingCheckout`: the checkout that pays for a booking, looked at again when Pay is pressed. */
+function ElementForm({step, payLabel, words, lang, bookingCheckout}: {step: Extract<PaymentStep, {kind: 'element'}>; payLabel: string; words: CheckoutWords; lang?: string; bookingCheckout?: string}) {
   const mountRef = useRef<HTMLDivElement>(null);
   const stripeRef = useRef<{stripe: Stripe; elements: StripeElements} | null>(null);
   const [ready, setReady] = useState(false);
@@ -209,6 +224,16 @@ function ElementForm({step, payLabel, words, lang}: {step: Extract<PaymentStep, 
     setPending(true);
     try {
       const {stripe, elements} = stripeRef.current;
+      if (bookingCheckout) {
+        // The form first (a wallet opens on the press itself), then anything that waits.
+        const {error: wrong} = await elements.submit();
+        const settled = !wrong && (await isSettled(bookingCheckout));
+        if (wrong || settled) {
+          setError(settled ? words.noNeed : (wrong?.message ?? words.declined));
+          setPending(false);
+          return;
+        }
+      }
       const confirm = step.clientSecret.startsWith('seti_') ? stripe.confirmSetup.bind(stripe) : stripe.confirmPayment.bind(stripe);
       // Success leaves the page for `returnUrl`; only a problem comes back here.
       const result = await confirm({elements, confirmParams: {return_url: step.returnUrl}});

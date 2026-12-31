@@ -5,7 +5,6 @@ import {useState} from 'react';
 import {matchCheck, passwordChecks} from '../../lib/password-checks';
 import {AUTH_RULES, rules} from '../../lib/rules';
 import type {Viewer} from '../../lib/types';
-import {backendOnly} from '../../platform/backend-only';
 import {api, ApiError, read} from '../api';
 import {type DeviceSession, myMembershipsQuery, noticeChoicesQuery, sessionsQuery, twoFactorQuery} from '../queries';
 import {ago, useMe} from '../shared';
@@ -78,7 +77,7 @@ export function Account() {
 
   return (
     <div className="app-page account-screen">
-      <PageHeader title="Your account" description="Your name, how you sign in, and the emails you get." />
+      <PageHeader title="Your account" description={hears ? 'Your name, how you sign in, and the emails you get.' : 'Your name and how you sign in.'} />
       {!viewer ? (
         me.error ? (
           <ErrorNote error={me.error} />
@@ -624,8 +623,8 @@ function DeleteSection({hosts, onMembership}: {hosts: boolean; onMembership: () 
   );
   const remove = useMutation({
     mutationFn: (values: {password: string; confirm: string}) => read(api.auth['delete-account'].$post({json: values})),
-    // Backend only (`site-mode.json`): no home page, so the sign-in page (`/` answers 404 there).
-    onSuccess: () => window.location.assign(backendOnly ? '/account/login/' : '/'),
+    // The sign-in page says it is done.
+    onSuccess: () => window.location.assign('/account/login/?notice=deleted'),
     onError: err => err instanceof ApiError && form.setServerErrors(err.fields),
   });
   return (
@@ -637,7 +636,7 @@ function DeleteSection({hosts, onMembership}: {hosts: boolean; onMembership: () 
         <p className="muted">
           {hosts
             ? 'Your services stop taking bookings. Bookings already made with you stay, so cancel them or hand them over first.'
-            : 'Bookings you have made stay booked. Cancel the ones you won’t come to first.'}
+            : 'Bookings you have made stay booked, but you get no more emails about them. Cancel the ones you won’t come to first.'}
         </p>
         {renewing && (
           <Notice

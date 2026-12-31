@@ -2,7 +2,12 @@ import type {emails as source} from '../en/emails';
 import type {Same} from '../translate';
 
 export const emails: Same<typeof source> = {
-  'mail.open': 'Ouvrir',
+  'mail.open.change': 'Modifier ou annuler',
+  'mail.open.booking': 'Voir votre réservation',
+  'mail.open.request': 'Voir votre demande',
+  'mail.open.pay': 'Finaliser le paiement',
+  'mail.open.wait': 'Voir votre inscription',
+  'mail.open.meeting': 'Voir le rendez-vous',
   'mail.hi': 'Bonjour {name},',
   'mail.hiThere': 'Bonjour,',
   'mail.hello': 'Bonjour,',
@@ -21,6 +26,7 @@ export const emails: Same<typeof source> = {
   'mail.map': 'Ouvrir dans une carte : {link}',
   'mail.whereAsk': 'Où : en personne (votre {@host} vous indiquera le lieu).',
   'mail.callHost': 'Téléphone : appelez votre {@host} au {number}.',
+  'mail.callLater': 'Téléphone : vous appelez votre {@host}. Vous recevrez le numéro une fois la réservation confirmée.',
   'mail.hostCallsOn': 'Téléphone : votre {@host} vous appelle à votre numéro se terminant par {digits}.',
   'mail.hostCalls': 'Téléphone : votre {@host} vous appelle.',
   'mail.join': 'Rejoindre : {link}',
@@ -65,6 +71,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled': 'Votre réservation pour {title} le {when} est annulée.',
   'mail.cancelledByHost': 'Votre {@host} a annulé votre réservation pour {title} le {when}.',
   'mail.refund': 'Votre paiement vous sera remboursé.',
+  'mail.slotBack': 'Votre crédit retourne dans votre forfait.',
   'mail.fileCancels': 'Si vous l’aviez ajoutée à votre calendrier, le fichier de calendrier de votre e-mail de confirmation l’annule désormais.',
   'mail.tellGuests': 'Nous n’écrivons pas à vos {@guests} : merci de les prévenir.',
   'mail.tellGuestsFile': 'Nous n’écrivons pas à vos {@guests} : merci de les prévenir. Leurs fichiers de calendrier sont eux aussi à jour.',
@@ -77,7 +84,8 @@ export const emails: Same<typeof source> = {
   'mail.fileMovedChange': 'Le fichier de calendrier de votre e-mail de confirmation contient maintenant le nouvel horaire. Pour le changer à nouveau, utilisez le lien de votre e-mail de confirmation.',
 
   'mail.missed.subject': 'Vous nous avez manqué : {title}',
-  'mail.missed': 'Votre absence à {title} le {when} a été enregistrée.',
+  'mail.missed': 'Vous nous avez manqué : {title}, le {when}.',
+  'mail.missed.again': 'Si vous avez eu un empêchement, vous pouvez réserver à nouveau quand vous le souhaitez.',
   'mail.mistake.subject': 'Notre erreur : {title}',
   'mail.mistake': 'Nous vous avons écrit que vous aviez manqué {title} le {when}. C’était une erreur de notre part et elle est corrigée. Vous n’avez rien à faire.',
 
@@ -127,6 +135,7 @@ export const emails: Same<typeof source> = {
     other: 'Vos {count} réservations pour {title} sont confirmées.',
   },
   'mail.set.link': 'Le lien de cet e-mail les montre toutes : modifiez-en une ou annulez toutes celles qui restent.',
+  'mail.set.linkOnly': 'Le lien de cet e-mail les montre toutes.',
   'mail.set.calendar': 'Les ajouter toutes à votre calendrier (Apple, Outlook)',
   'mail.set.cancelled.subject': {one: 'Annulée : {count} réservation', many: 'Annulées : {count} réservations', other: 'Annulées : {count} réservations'},
   'mail.set.cancelled': {one: 'Votre réservation est annulée.', many: 'Vos {count} réservations sont annulées.', other: 'Vos {count} réservations sont annulées.'},

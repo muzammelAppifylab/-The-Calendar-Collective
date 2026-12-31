@@ -54,7 +54,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.late': 'Uw betaling voor {title} op {when} kwam te laat binnen, dus we konden u geen ticket geven.',
   'mail.event.moved.subject': 'Nieuwe datum of plaats: {title}',
   'mail.event.moved': '{title} heeft een nieuwe datum of plaats.',
-  'mail.event.good': 'Uw ticket blijft geldig en op de pagina ervan ziet u de wijziging. Kunt u nu niet meer? Neem dan contact met ons op.',
+  'mail.event.good': 'Uw ticket blijft geldig en op de pagina ervan ziet u de wijziging. Kunt u nu niet meer? Geef het dan terug via de link. Hebt u ervoor betaald, neem dan contact met ons op.',
   'mail.event.soon.subject': 'Herinnering: {title}',
   'mail.event.soon': '{title} is binnenkort. We zien u graag.',
   'mail.event.off.subject': 'Geannuleerd: {title}',

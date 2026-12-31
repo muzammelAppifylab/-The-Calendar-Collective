@@ -1,5 +1,5 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import {BOOKING_LIMITS as L, type LimitGroup, type LimitGroups} from '../../lib/booking';
 import {ApiError} from '../api';
@@ -23,13 +23,20 @@ const FIELDS = [
 const saying = (g: LimitGroup) =>
   `At most ${[g.maxPerDay && `${g.maxPerDay} a day`, g.maxPerWeek && `${g.maxPerWeek} a week`, g.maxPerMonth && `${g.maxPerMonth} a month`].filter(Boolean).join(', ')}`;
 
-function GroupForm({group, services, hostId, onDone}: {group: LimitGroup | null; services: LimitGroups['services']; hostId: number | null; onDone: () => void}) {
+function GroupForm({group, services, hostId, onDone, onChanged}: {group: LimitGroup | null; services: LimitGroups['services']; hostId: number | null; onDone: () => void; onChanged: (changed: boolean) => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const text = (n: number | null | undefined) => (n ? String(n) : '');
   const form = useForm({...EMPTY, ...(group ? {maxPerDay: text(group.maxPerDay), maxPerWeek: text(group.maxPerWeek), maxPerMonth: text(group.maxPerMonth)} : {})}, RULES);
   const [chosen, setChosen] = useState<number[]>(group?.services.map(s => s.id) ?? []);
   const [problem, setProblem] = useState<string>();
+  const content = JSON.stringify([form.values, [...chosen].sort()]);
+  const [clean] = useState(content);
+  const changed = content !== clean;
+  useEffect(() => {
+    onChanged(changed);
+    return () => onChanged(false);
+  }, [changed, onChanged]);
   const save = useMutation({
     mutationFn: (body: Parameters<typeof hoursApi.saveLimitGroup>[1]) => hoursApi.saveLimitGroup(group?.id ?? null, body),
     onSuccess: () => {
@@ -91,14 +98,15 @@ function GroupForm({group, services, hostId, onDone}: {group: LimitGroup | null;
   );
 }
 
-export function LimitGroupsEditor({hostId, readOnly}: {hostId: number | null; readOnly: boolean}) {
+/** `onChanged`: whether the limit that is open holds something not saved yet. */
+export function LimitGroupsEditor({hostId, readOnly, onChanged}: {hostId: number | null; readOnly: boolean; onChanged: (changed: boolean) => void}) {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
   const groups = useQuery(limitGroupsQuery(hostId));
   const [open, setOpen] = useState<number | 'new' | null>(null);
   const remove = useMutation({mutationFn: (id: number) => hoursApi.deleteLimitGroup(id), onSuccess: () => queryClient.invalidateQueries({queryKey: ['limit-groups']})});
-  if (groups.error) return <ErrorNote error={groups.error} title="The limits for several appointments could not load" />;
+  if (groups.isLoadingError) return <ErrorNote error={groups.error} title="The limits for several appointments could not load" />;
   if (groups.isPending) return <LoadingBlock rows={2} />;
   const {items, services} = groups.data;
   if (services.length < 2 && !items.length) return null;
@@ -118,7 +126,7 @@ export function LimitGroupsEditor({hostId, readOnly}: {hostId: number | null; re
         {items.map(g =>
           open === g.id ? (
             <li key={g.id}>
-              <GroupForm group={g} services={services} hostId={hostId} onDone={() => setOpen(null)} />
+              <GroupForm group={g} services={services} hostId={hostId} onChanged={onChanged} onDone={() => setOpen(null)} />
             </li>
           ) : (
             <li key={g.id} className="limit-group">
@@ -150,7 +158,7 @@ export function LimitGroupsEditor({hostId, readOnly}: {hostId: number | null; re
           )
         )}
       </ul>
-      {open === 'new' && <GroupForm group={null} services={services} hostId={hostId} onDone={() => setOpen(null)} />}
+      {open === 'new' && <GroupForm group={null} services={services} hostId={hostId} onChanged={onChanged} onDone={() => setOpen(null)} />}
     </div>
   );
 }

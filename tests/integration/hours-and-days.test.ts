@@ -234,6 +234,29 @@ describe.skipIf(!DATABASE_URL)('days and hours (integration, real Postgres)', ()
     });
   });
 
+  describe('hours over midnight', () => {
+    it('visitors, staff, the hold, the booking and a move agree on a meeting that crosses it', async () => {
+      const [day, next] = [addDays(today(), 3), addDays(today(), 4)];
+      const weeklyHours = [...allWeek('00:00', '02:00'), ...allWeek('22:00', '24:00')];
+      const a = await create(host, {durationMin: 90, slotStepMin: 30, weeklyHours, allowRepeat: true, dateOverrides: [{date: addDays(day, 2), closed: true}]});
+      const late = ['22:00', '22:30', '23:00', '23:30'].map(t => at(day, t));
+      expect(await slotsOn(a.slug, day)).toEqual([at(day, '00:00'), at(day, '00:30'), ...late]);
+      expect(await staffSlots(host, a.id, day)).toEqual([at(day, '00:00'), at(day, '00:30'), ...late]);
+      // The date after this one is closed.
+      expect((await slotsOn(a.slug, next)).at(-1)).toBe(at(next, '22:30'));
+      expect((await book(a.slug, at(next, '23:00'))).status).toBe(409);
+      expect((await visitor().post('/site-api/bookings/hold', {appointment: a.slug, start: at(day, '23:00')})).status).toBeLessThan(300);
+      expect((await book(a.slug, at(day, '23:30'))).status).toBe(201);
+      expect(await slotsOn(a.slug, day)).toEqual([at(day, '00:00'), at(day, '00:30'), at(day, '22:00')]);
+      expect(await slotsOn(a.slug, next)).toEqual([at(next, '22:00'), at(next, '22:30')]);
+      const {id} = await db.booking.findFirstOrThrow({select: {id: true}});
+      expect((await host.post(`/site-api/bookings/admin/${id}/move`, {start: at(day, '23:00')})).status).toBe(200);
+      const why = (start: string) => host.get(`/site-api/why-not?service=${a.id}&start=${start}`);
+      expect((await why(at(addDays(day, 5), '23:30'))).json).toMatchObject({offered: true, reasons: []});
+      expect((await why(at(next, '23:30'))).json).toMatchObject({offered: false, reasons: [{kind: 'hours'}]});
+    });
+  });
+
   describe('extra hours of a team service', () => {
     it('open a time for every host of the pool, and go when it has one host again', async () => {
       const day = addDays(today(), 3);

@@ -8,7 +8,7 @@ import {kickDeps} from '../../src/server/effects';
 import {addDays} from '../../src/server/slots';
 import {inRequestScope} from '../../src/platform/request-scope';
 import {getDb} from '../../src/platform/db';
-import {Browser, configureEnv, DATABASE_URL, db, ORIGIN, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, letHost, ORIGIN, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /**
  * Load and race test of POST /site-api/bookings through the real app (opt-in: LOAD_TEST=1).
@@ -121,6 +121,7 @@ describe.skipIf(!DATABASE_URL || !LOAD)('booking load (opt-in)', () => {
     expect((await owner.request('PUT', `/site-api/admin/users/${await userId('admin@example.test')}/roles`, {roles: ['member', 'admin']})).status).toBe(200);
     await db.user.createMany({data: [1, 2, 3].map(n => ({email: `p${n}@example.test`, passwordHash: 'x', name: `Pool ${n}`}))});
     pool = await Promise.all([1, 2, 3].map(n => userId(`p${n}@example.test`)));
+    await letHost(...pool);
   });
 
   const make = async (over: Record<string, unknown>) => {

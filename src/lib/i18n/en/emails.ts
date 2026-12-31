@@ -5,7 +5,12 @@ import type {Catalogue} from '../translate';
  * `{when}` or `{reason}` may be a `{{tag}}` the platform fills in; nothing a person typed is ever in a text here.
  */
 export const emails = {
-  'mail.open': 'Open',
+  'mail.open.change': 'Change or cancel',
+  'mail.open.booking': 'See your booking',
+  'mail.open.request': 'See your request',
+  'mail.open.pay': 'Finish paying',
+  'mail.open.wait': 'See your place',
+  'mail.open.meeting': 'See the meeting',
   'mail.hi': 'Hi {name},',
   'mail.hiThere': 'Hi there,',
   'mail.hello': 'Hi,',
@@ -24,6 +29,7 @@ export const emails = {
   'mail.map': 'Open in maps: {link}',
   'mail.whereAsk': 'Where: in person (the host will tell you where).',
   'mail.callHost': 'Phone: call the host on {number}.',
+  'mail.callLater': 'Phone: you call the host. You get the number once it is booked.',
   'mail.hostCallsOn': 'Phone: the host calls you on your number ending {digits}.',
   'mail.hostCalls': 'Phone: the host calls you.',
   'mail.join': 'Join: {link}',
@@ -68,6 +74,7 @@ export const emails = {
   'mail.cancelled': 'Your booking for {title} on {when} is cancelled.',
   'mail.cancelledByHost': 'Your booking for {title} on {when} is cancelled by the host.',
   'mail.refund': 'Your payment will be refunded.',
+  'mail.slotBack': 'Your slot goes back to your package.',
   'mail.fileCancels': 'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
   'mail.tellGuests': 'We don’t email your guests: please let them know.',
   'mail.tellGuestsFile': 'We don’t email your guests: please let them know. Their calendar files now show this too.',
@@ -80,7 +87,8 @@ export const emails = {
   'mail.fileMovedChange': 'The calendar file in your confirmation email now has the new time. To change it again, use the link in your confirmation email.',
 
   'mail.missed.subject': 'We missed you: {title}',
-  'mail.missed': 'You were marked as not attending {title} on {when}.',
+  'mail.missed': 'We missed you at {title} on {when}.',
+  'mail.missed.again': 'If something came up, you can book again any time.',
   'mail.mistake.subject': 'Our mistake: {title}',
   'mail.mistake': 'We told you that you missed {title} on {when}. That was our mistake, and it is put right. You don’t need to do anything.',
 
@@ -125,6 +133,7 @@ export const emails = {
   'mail.set.confirmed': {one: 'Your {count} bookings are confirmed.', other: 'Your {count} bookings are confirmed.'},
   'mail.set.confirmedOf': {one: 'Your {count} bookings for {title} are confirmed.', other: 'Your {count} bookings for {title} are confirmed.'},
   'mail.set.link': 'The link in this email shows them all: change one, or cancel all that are left.',
+  'mail.set.linkOnly': 'The link in this email shows them all.',
   'mail.set.calendar': 'Add them all to your calendar (Apple, Outlook)',
   'mail.set.cancelled.subject': {one: 'Cancelled: {count} bookings', other: 'Cancelled: {count} bookings'},
   'mail.set.cancelled': {one: 'Your {count} bookings are cancelled.', other: 'Your {count} bookings are cancelled.'},

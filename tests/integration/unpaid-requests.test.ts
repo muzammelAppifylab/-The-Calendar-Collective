@@ -161,6 +161,21 @@ describe.skipIf(!DATABASE_URL)('approved requests that wait for payment (integra
     expect((await row(id)).needsRefund).toBe(false);
   });
 
+  it('confirmed without payment, its open checkout is not to be paid; paid all the same, only its client reads that it wasn’t needed', async () => {
+    const id = await approved();
+    const by = visitor();
+    const {id: checkout} = await pay(by);
+    expect((await by.get(`/site-api/checkout/${checkout}`)).json).not.toHaveProperty('settled');
+    await act(id, 'confirm-unpaid');
+    expect((await by.get(`/site-api/checkout/${checkout}`)).json).toMatchObject({settled: true, checkout: {status: 'open', embedded: null}, booking: {status: 'CONFIRMED'}});
+    const stranger = (await visitor().get(`/site-api/checkout/${checkout}`)).json;
+    expect(stranger).toMatchObject({settled: true, booking: null});
+    expect(JSON.stringify(stranger)).not.toMatch(/Haircut|Maria/);
+    await payPlatform(checkout, {tell: 0});
+    expect((await by.get(`/site-api/checkout/${checkout}`)).json).toMatchObject({checkout: {status: 'paid'}, booking: {status: 'CONFIRMED', needsRefund: true}});
+    expect((await visitor().get(`/site-api/checkout/${checkout}`)).json).toMatchObject({booking: null});
+  });
+
   it('the same at the owner’s own Stripe', async () => {
     await useStripe();
     const id = await approved();

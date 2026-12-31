@@ -20,7 +20,7 @@ export const otherEmails = {
   'mail.rate.subject': 'How was {title}?',
   'mail.rate': 'Thank you for coming to {title}. How was it?',
   'mail.rate.why': 'It takes a few seconds, and it helps us do better.',
-  'mail.rate.open': 'Rate your visit',
+  'mail.rate.open': 'Rate your appointment',
 
 
   // The waiting list (waitlist.ts), and a booking somebody didn’t finish (unfinished.ts).
@@ -60,7 +60,7 @@ export const otherEmails = {
   'mail.ticket.late': 'Your payment for {title} on {when} came in too late, so we could not give you a ticket.',
   'mail.event.moved.subject': 'New date or place: {title}',
   'mail.event.moved': '{title} has a new date or place.',
-  'mail.event.good': 'Your ticket is still good, and its page shows the change. If you can’t come now, contact us.',
+  'mail.event.good': 'Your ticket is still good, and its page shows the change. If you can’t come now, use the link to give it back. If you paid for it, contact us.',
   'mail.event.soon.subject': 'Reminder: {title}',
   'mail.event.soon': '{title} is soon. We look forward to seeing you.',
   'mail.event.off.subject': 'Cancelled: {title}',

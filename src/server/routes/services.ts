@@ -5,6 +5,7 @@ import {isPriced, keepOffered, type LengthPrice} from '../../lib/prices';
 import {type ServiceListItem, SERVICES_MAX} from '../../lib/services';
 import {Prisma} from '../../generated/prisma/client';
 import {withDb} from '../../platform/guards';
+import {CAN_HOST, takesBookings} from '../host-people';
 import {legacyLocation} from '../locations';
 import {hostNameFor} from '../owner-address';
 import {ABOUT, ABOUT_LENGTH} from '../listed-services';
@@ -19,7 +20,7 @@ import {plainText} from '../../lib/rich-text';
  *   GET /site-api/services     public, the same for everyone: every LIVE, PUBLIC, STANDARD appointment
  *                              with someone to take it, at most SERVICES_MAX
  *
- * "Someone to take it" is an ACTIVE user: a single service's host (one without a host is nobody's in particular,
+ * "Someone to take it" is an ACTIVE user with a role that hosts (`host-people.ts`): a single service's host (one without a host is nobody's in particular,
  * and still books), or (round robin, collective) at least one
  * active member of its pool. A draft and an UNLISTED one are never listed.
  *
@@ -63,11 +64,11 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
       (SELECT array_agg(l."kind"::text ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
       a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl"
     FROM "appointments" a
-    LEFT JOIN "users" h ON h."id" = a."host_id" AND h."status" = 'active'
+    LEFT JOIN "users" h ON h."id" = a."host_id" AND ${takesBookings(Prisma.sql`h."id"`)}
     LEFT JOIN LATERAL (
       SELECT array_agg(u."name"::text ORDER BY u."id") AS "names", array_agg(u."name"::text ORDER BY u."id") FILTER (WHERE ah."fixed") AS "fixed"
       FROM "appointment_hosts" ah
-      JOIN "users" u ON u."id" = ah."user_id" AND u."status" = 'active'
+      JOIN "users" u ON u."id" = ah."user_id" AND u."status" = 'active' AND ${CAN_HOST}
       WHERE ah."appointment_id" = a."id" AND ah."active"
     ) pool ON a."assignment" <> 'SINGLE'
     WHERE a."status" = 'LIVE' AND a."visibility" = 'PUBLIC'

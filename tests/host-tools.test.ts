@@ -5,6 +5,7 @@ import {bookingsFor, bulkChoices, toldOfCancel} from '../src/lib/bulk-bookings';
 import {emailTimes, timeLabel, timeLink} from '../src/lib/email-times';
 import {linkCookieOf} from '../src/lib/one-off-link';
 import {guestPlaces} from '../src/server/booking-guests';
+import {clientLanguage} from '../src/server/client-language';
 
 /** The host tools' own rules: pure, no database. */
 
@@ -75,6 +76,10 @@ it('only what clients may do is promised', () => {
     [false, false],
   ].map(([allowCancel, allowMove]) => changesAllowed({allowCancel: allowCancel!, allowMove: allowMove!}))).toEqual(['cancel or reschedule', 'cancel', 'reschedule', null]);
   expect(entryNote({allowCancel: false, allowMove: false})).toBe('Join this booking from your confirmation email.');
+  // In person or by phone: nothing to join.
+  const say = clientLanguage('en').t;
+  expect(entryNote({allowCancel: true, allowMove: true}, say, false)).toBe('Change or cancel this booking from your confirmation email.');
+  expect(entryNote({allowCancel: false, allowMove: false}, say, false)).toBe('See this booking in your confirmation email.');
 });
 
 it('a one-off meeting’s cookie: only a whole token', () => {

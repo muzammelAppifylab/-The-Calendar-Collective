@@ -6,6 +6,7 @@ import {randomBytes, sha256Hex, toBase64Url} from '../../platform/auth/encoding'
 import {subjectHash} from '../../platform/auth/keys';
 import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, requireVerified, withAuthCore, withViewer} from '../../platform/guards';
+import {clearHostCaches} from './appointments';
 
 /**
  * Who has a role, and invitations to it (the Roles screen). Role CRUD and the Users screen live in the
@@ -17,6 +18,7 @@ import {problem, requireAuth, requirePermission, requireVerified, withAuthCore, 
  *   GET    /:slug/invites                  site:role:read   pending invitations (masked address)
  *   POST   /:slug/invites  {email}         site:user:update create one: the one-time link comes back ONCE
  *   DELETE /invites/:id                    site:user:update revoke one
+ *   POST   /invites/check {token}          signed in + verified: does the link still work for me? (changes nothing)
  *   POST   /invites/accept {token}         signed in + verified: take the role the link names
  *
  * Same anti-escalation as the admin API: you only give, take or act on access you hold yourself,
@@ -72,6 +74,32 @@ function mayManageRole(actor: Set<string>, role: {slug: string; codenames: strin
   if (role.slug === SYSTEM_ROLES.OWNER) return OWNER_IS_MANAGED;
   if (!canDelegate(actor, role.codenames)) return `You cannot give or remove the “${role.slug}” role.`;
   return null;
+}
+
+const inviteBody = validator('json', (v, c) => {
+  const token = (v as {token?: unknown} | null)?.token;
+  return typeof token === 'string' && TOKEN_RE.test(token) ? {token} : c.json(problem('invalid_invite', 'This invitation link is not valid.'), 422);
+});
+const invalidInvite = (c: import('hono').Context) => c.json(problem('invalid_invite', 'This invitation is not valid, has expired, or is for another account.'), 404);
+
+/** The invitation of this link, while the viewer may accept it. */
+async function openInvite(c: import('hono').Context<Env>, token: string) {
+  const email = c.var.viewer.email ? normalizeEmail(c.var.viewer.email) : null;
+  if (!email) return null;
+  const invite = await c.var.db.roleInvite.findUnique({
+    where: {tokenHash: await sha256Hex(token)},
+    select: {id: true, emailHash: true, expiresAt: true, acceptedAt: true, role: {select: {id: true, slug: true, name: true}}},
+  });
+  if (
+    !invite ||
+    invite.acceptedAt ||
+    invite.expiresAt <= new Date() ||
+    invite.emailHash !== (await subjectHash(c.var.secret, 'email', email)) ||
+    invite.role.slug === SYSTEM_ROLES.OWNER
+  ) {
+    return null;
+  }
+  return invite;
 }
 
 const ipHash = (c: import('hono').Context<Env>) =>
@@ -144,6 +172,7 @@ export const roleAccessRoutes = new Hono<Env>()
         ipHash: await ipHash(c),
         meta: {added: [role.slug], removed: []},
       });
+      await clearHostCaches(db, userId);
       return c.json({ok: true});
     }
   )
@@ -172,6 +201,8 @@ export const roleAccessRoutes = new Hono<Env>()
         ipHash: await ipHash(c),
         meta: {added: [], removed: [role.slug]},
       });
+      // The services they host may stop taking bookings.
+      await clearHostCaches(db, userId);
     }
     return c.json({ok: true});
   })
@@ -299,39 +330,26 @@ export const roleAccessRoutes = new Hono<Env>()
     return c.json({ok: true});
   })
 
+  // A POST: the token never goes in an address, which logs keep.
+  .post('/invites/check', inviteBody, withViewer, requireAuth, requireVerified, withAuthCore, async c => {
+    const invite = await openInvite(c, c.req.valid('json').token);
+    return invite ? c.json({ok: true}) : invalidInvite(c);
+  })
+
   .post(
     '/invites/accept',
-    validator('json', (v, c) => {
-      const token = (v as {token?: unknown} | null)?.token;
-      return typeof token === 'string' && TOKEN_RE.test(token)
-        ? {token}
-        : c.json(problem('invalid_invite', 'This invitation link is not valid.'), 422);
-    }),
+    inviteBody,
     withViewer,
     requireAuth,
     requireVerified,
     withAuthCore,
     async c => {
       const db = c.var.db;
-      const invalid = () => c.json(problem('invalid_invite', 'This invitation is not valid, has expired, or is for another account.'), 404);
-      const email = c.var.viewer.email ? normalizeEmail(c.var.viewer.email) : null;
-      if (!email) return invalid();
-      const invite = await db.roleInvite.findUnique({
-        where: {tokenHash: await sha256Hex(c.req.valid('json').token)},
-        select: {id: true, emailHash: true, expiresAt: true, acceptedAt: true, role: {select: {id: true, slug: true, name: true}}},
-      });
-      if (
-        !invite ||
-        invite.acceptedAt ||
-        invite.expiresAt <= new Date() ||
-        invite.emailHash !== (await subjectHash(c.var.secret, 'email', email)) ||
-        invite.role.slug === SYSTEM_ROLES.OWNER
-      ) {
-        return invalid();
-      }
+      const invite = await openInvite(c, c.req.valid('json').token);
+      if (!invite) return invalidInvite(c);
       // Single use: only one request flips acceptedAt.
       const claimed = await db.roleInvite.updateMany({where: {id: invite.id, acceptedAt: null}, data: {acceptedAt: new Date()}});
-      if (claimed.count !== 1) return invalid();
+      if (claimed.count !== 1) return invalidInvite(c);
       await db.userRole.createMany({
         data: [{userId: c.var.viewer.id!, roleId: invite.role.id, grantedBy: null}],
         skipDuplicates: true,
@@ -343,6 +361,7 @@ export const roleAccessRoutes = new Hono<Env>()
         ipHash: await ipHash(c),
         meta: {added: [invite.role.slug]},
       });
+      await clearHostCaches(db, c.var.viewer.id!);
       return c.json({role: {slug: invite.role.slug, name: invite.role.name}});
     }
   );

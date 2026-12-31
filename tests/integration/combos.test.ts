@@ -3,7 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, emails, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** Several services back to back (K6): offered when the whole chain fits, booked and moved in one go. */
 
@@ -65,6 +65,7 @@ describe.skipIf(!DATABASE_URL)('services back to back (integration, real Postgre
     await nothing();
 
     const other = await userId((await db.user.create({data: {email: 'ana@example.test', passwordHash: 'x', name: 'Ana'}})).email);
+    await letHost(other);
     const hers = await service('Hers', {hostId: other});
     const group = await service('Class', {capacity: 5});
     const paid = await service('Paid by length', {durationMin: 60, durationOptions: [30, 60]});
@@ -216,6 +217,7 @@ describe.skipIf(!DATABASE_URL)('services back to back (integration, real Postgre
 
     // Handed to a colleague: only that one, at the same time.
     const ana = (await db.user.create({data: {email: 'ana@example.test', passwordHash: 'x', name: 'Ana'}})).id;
+    await letHost(ana);
     await service('Hers', {hostId: ana});
     const [, second] = await rowsOf('maria@example.test');
     expect((await admin.post(`/site-api/bookings/admin/${second!.id}/move`, {hostId: ana})).status).toBe(200);

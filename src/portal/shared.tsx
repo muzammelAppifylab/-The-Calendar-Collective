@@ -1,8 +1,10 @@
-import {useQuery} from '@tanstack/react-query';
-import {createContext, useContext} from 'react';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
+import {createContext, useContext, useEffect} from 'react';
 
 import type {Abilities, Viewer} from '../lib/types';
+import {ApiError} from './api';
 import {meQuery, siteQuery} from './queries';
+import {useLeaveGuard, useToast} from './ui';
 
 /** Data helpers every portal screen uses. The visual pieces are the kit: `./ui`. */
 
@@ -39,6 +41,30 @@ export interface Me {
 export function useMe() {
   return useQuery(meQuery);
 }
+
+/** Mounted once by the shell. A save refused for a field its form has no place for: said in a toast, never nothing at all. */
+export function UnshownErrors() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  useEffect(
+    () =>
+      queryClient.getMutationCache().subscribe(event => {
+        if (event.type !== 'updated' || event.action.type !== 'error' || !(event.action.error instanceof ApiError)) return;
+        const {message, fields} = event.action.error;
+        // Once the form has drawn what it knows of.
+        setTimeout(() => {
+          const said = document.body.textContent ?? '';
+          const unsaid = said.includes(message) ? undefined : Object.values(fields).find(text => !said.includes(text));
+          if (unsaid) toast.danger(unsaid);
+        }, 300);
+      }),
+    [queryClient, toast]
+  );
+  return null;
+}
+
+/** Changes that aren't saved yet: ask before another screen opens or the tab closes. */
+export const useLeaveCheck = (dirty: boolean) => useLeaveGuard(dirty);
 
 /** Opens the shell's "New booking" drawer (staff book for a client), from any screen. */
 export const StartBookingContext = createContext<() => void>(() => undefined);

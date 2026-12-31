@@ -170,15 +170,16 @@ export const managedRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
-    const slugs = id
+    const gone = id
       ? await db.$transaction(async tx => {
-          const mine = await tx.appointment.findFirst({where: {id, isTemplate: true, ...servicesOfWho(reach)}, select: {id: true}});
+          const mine = await tx.appointment.findFirst({where: {id, isTemplate: true, ...servicesOfWho(reach)}, select: {title: true}});
           if (!mine) return null;
           const locked = await tx.$queryRaw<{id: number}[]>`SELECT "id" FROM "appointments" WHERE "id" = ${id} AND "is_template" FOR UPDATE`;
-          return locked.length ? dropTemplate(tx, id) : null;
+          return locked.length ? {name: mine.title, slugs: await dropTemplate(tx, id)} : null;
         })
       : null;
-    if (!slugs) return notFound(c);
-    await Promise.all([clearAddresses(slugs), audit(db, {actorUserId: c.var.viewer.id, action: 'template_deleted', target: ['appointment', id!], meta: {copies: slugs.length}})]);
+    if (!gone) return notFound(c);
+    const {name, slugs} = gone;
+    await Promise.all([clearAddresses(slugs), audit(db, {actorUserId: c.var.viewer.id, action: 'template_deleted', target: ['appointment', id!], meta: {name, copies: slugs.length}})]);
     return c.json({ok: true});
   });

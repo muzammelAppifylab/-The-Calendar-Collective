@@ -111,7 +111,7 @@ export function Overview() {
   const upcoming = useQuery({...firstUpcomingBookingsQuery(), enabled: seesBookings});
   const attention = useQuery({...attentionQuery, enabled: Boolean(abilities?.manageBookings || abilities?.manageOwnBookings)});
   const {refunds = 0, hostless = 0, requests = 0, recordings = 0, waiting = 0} = attention.data ?? {};
-  const paused = useQuery({...pausedServicesQuery, enabled: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup)}).data?.services ?? 0;
+  const {services: paused = 0, noHost = 0} = useQuery({...pausedServicesQuery, enabled: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup)}).data ?? {};
   const active = (rows: BookingAdminRow[] | undefined) => rows?.filter(b => b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT' || b.status === 'PENDING_APPROVAL');
   const next = active(upcoming.data?.items)?.slice(0, 5) ?? [];
   const recent = activity.data?.events.slice(0, 5) ?? [];
@@ -159,10 +159,11 @@ export function Overview() {
   const left = steps.filter(step => step.done === false);
   // Something that stopped working shows whatever was hidden.
   const canHide = !left.some(step => step.problem);
-  const showSteps = left.some(step => step.problem || !hiddenSteps.includes(step.label));
+  const known = !me.isPending && steps.every(step => step.done !== undefined || !step.waiting);
+  // Not before every step is read: finished ones would show as still to do.
+  const showSteps = known && left.some(step => step.problem || !hiddenSteps.includes(step.label));
   /** Clients can't book yet: that comes before anything else on this page. */
   const firstThings = showSteps && booking.some(step => step.done === false);
-  const known = steps.every(step => step.done !== undefined || !step.waiting);
 
   // Recent activity, for who may read it. It sits beside the checklist when this person sees no
   // bookings, else full width under Upcoming.
@@ -276,7 +277,7 @@ export function Overview() {
     <div className="app-page screen-overview">
       <PageHeader
         title={firstName ? `Welcome back, ${firstName}` : 'Welcome back'}
-        description={`Here is what is happening on ${site.data?.site?.name ?? (hasWebsite ? 'your site' : 'your app')}.`}
+        description={abilities && !Object.values(abilities).some(Boolean) ? 'Your bookings and your account, in one place.' : `Here is what is happening on ${site.data?.site?.name ?? (hasWebsite ? 'your site' : 'your app')}.`}
         actions={
           <>
             {hasWebsite && (
@@ -333,7 +334,7 @@ export function Overview() {
               See them
             </Link>
           }>
-          Their host’s account is suspended or gone. Hand each one to somebody else, or cancel it.
+          Their host is suspended or gone, or lost the role that lets them host. Hand each one to somebody else, or cancel it.
         </Notice>
       )}
       {refunds > 0 && (
@@ -349,6 +350,18 @@ export function Overview() {
         </Notice>
       )}
       <RecordingsToSave count={recordings} />
+      {noHost > 0 && (
+        <Notice
+          tone="warning"
+          title={noHost === 1 ? '1 live service can’t be booked' : `${noHost >= 100 ? '100 or more' : noHost} live services can’t be booked`}
+          action={
+            <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/appointments">
+              See {noHost === 1 ? 'it' : 'them'}
+            </Link>
+          }>
+          {noHost === 1 ? 'Its host is' : 'Their hosts are'} suspended, or {noHost === 1 ? 'has' : 'have'} no role that lets them host. Choose another host, or give them the Host role in Users.
+        </Notice>
+      )}
       {paused > 0 && (
         <Notice
           tone="info"
@@ -405,6 +418,7 @@ export function Overview() {
                 value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
                 hint={today.error ? 'Could not load' : 'Requests and unpaid ones too'}
                 to="/bookings"
+                search={{view: 'calendar'}}
               />
               <Stat
                 label="Upcoming"
@@ -496,7 +510,7 @@ export function Overview() {
 
       {seesBookings && showSteps && !firstThings && activityCard}
 
-      {left.length > 0 && !showSteps && (
+      {known && left.length > 0 && !showSteps && (
         <p className="overview-steps-back">
           <button type="button" className="link-button" onClick={() => setHiddenSteps([])}>
             Show the set-up steps ({left.length} left)

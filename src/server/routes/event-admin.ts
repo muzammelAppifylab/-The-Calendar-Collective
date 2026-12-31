@@ -327,7 +327,7 @@ export const eventAdminRoutes = new Hono()
     // Its parts keep their keys: nobody gets it twice.
     const done = last ? await db.campaign.updateMany({where: {id: last.id, status: 'stopped', recipients: {some: {status: 'waiting'}}}, data: {status: 'sending', problem: null, finishedAt: null, tries: 0, nextAt: new Date()}}) : null;
     if (!done?.count) return c.json(problem('nothing_left', 'There is nothing left to send.'), 409);
-    background(c, kickCampaign(c.req.url, last!.id));
+    background(c, kickCampaign(c.req.url, last!.id, 1, true));
     return c.json(await answerOf(c, db, found.id));
   })
 

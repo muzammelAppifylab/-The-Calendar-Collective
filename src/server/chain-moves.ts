@@ -92,7 +92,7 @@ export async function keptByChain(db: PrismaClient, chain: Chain, starts: readon
   const out = new Map<number, KeptFor>();
   for (const [at, k] of each.flat()) {
     const was = out.get(at);
-    out.set(at, was ? {...was, ids: [...new Set([...was.ids, ...k.ids])]} : k);
+    out.set(at, was ? {...was, ids: [...new Set([...was.ids, ...k.ids])], places: [...new Set([...was.places, ...k.places])]} : k);
   }
   return out;
 }

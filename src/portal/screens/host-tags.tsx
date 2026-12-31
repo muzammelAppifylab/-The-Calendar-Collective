@@ -1,7 +1,7 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
-import {type HostTag, TAG_LIMITS as L, type TagInput} from '../../lib/host-tags';
+import {type HostTag, TAG_LIMITS as L, type TagInput, type TagUses} from '../../lib/host-tags';
 import {ApiError} from '../api';
 import {useMe} from '../shared';
 import {tagApi, tagPeopleQuery, tagsQuery} from '../tag-api';
@@ -18,6 +18,22 @@ const RULES = {
   name: [(v: string) => (v.trim() ? null : 'Give it a name, like French.')],
 };
 
+/** What a deleted tag does to the automations that look at its answer. */
+function automationsText({automations: n, off}: TagUses): string {
+  if (!n) return '';
+  const uses = n === 1 ? ' 1 automation looks at this answer.' : ` ${n} automations look at this answer.`;
+  const stays = n - off;
+  return [
+    uses,
+    off ? `${off === n ? (n === 1 ? 'It is' : 'They are') : `${off} of them ${off === 1 ? 'is' : 'are'}`} for clients who did not choose it, and will be switched off so that not everybody gets ${off === 1 ? 'it' : 'them'}.` : '',
+    stays ? `${stays === n ? (n === 1 ? 'It' : 'They') : 'The rest'} will no longer run for new bookings.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+const offText = (n: number) => (n === 1 ? '1 automation that looked at its answer is switched off.' : `${n} automations that looked at its answer are switched off.`);
+
 export function TagDrawer({tag, kinds, onClose}: {tag: HostTag | 'new' | null; kinds: string[]; onClose: () => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -27,9 +43,10 @@ export function TagDrawer({tag, kinds, onClose}: {tag: HostTag | 'new' | null; k
   const [chosen, setChosen] = useState<number[]>([]);
   const save = useMutation({
     mutationFn: (body: TagInput) => tagApi.save(old?.id ?? null, body),
-    onSuccess: ({tag: saved}) => {
+    onSuccess: ({tag: saved, automationsOff}) => {
       void queryClient.invalidateQueries({queryKey: ['host-tags']});
-      toast.success(`“${saved.name}” is saved.`);
+      void queryClient.invalidateQueries({queryKey: ['appointments']});
+      toast.success(`“${saved.name}” is saved.${automationsOff ? ` ${offText(automationsOff)}` : ''}`);
       onClose();
     },
     onError: error => {
@@ -82,7 +99,7 @@ export function TagDrawer({tag, kinds, onClose}: {tag: HostTag | 'new' | null; k
         </Field>
         <fieldset className="form-section">
           <legend>Who has it</legend>
-          {people.error ? (
+          {people.isLoadingError ? (
             <ErrorNote error={people.error} title="The people could not load" />
           ) : people.isPending ? (
             <LoadingBlock rows={3} />
@@ -122,13 +139,22 @@ export function HostTags() {
   const tags = useQuery(tagsQuery);
   const people = useQuery(tagPeopleQuery);
   const [open, setOpen] = useState<HostTag | 'new' | null>(null);
-  const remove = useMutation({mutationFn: (id: number) => tagApi.remove(id), onSuccess: () => queryClient.invalidateQueries({queryKey: ['host-tags']})});
+  const remove = useMutation({mutationFn: (id: number) => tagApi.remove(id), onSuccess: () => {
+    void queryClient.invalidateQueries({queryKey: ['appointments']});
+    return queryClient.invalidateQueries({queryKey: ['host-tags']});
+  }});
   const nameOf = (id: number) => people.data?.items.find(p => p.id === id)?.name;
 
   const askRemove = async (tag: HostTag) => {
+    let uses: TagUses;
+    try {
+      uses = await tagApi.uses(tag.id);
+    } catch (error) {
+      return toast.danger(error instanceof Error ? error.message : 'That did not work. Try again.');
+    }
     const done = await confirm({
       title: `Delete “${tag.name}”?`,
-      body: 'Services that match by it stop asking for it. Bookings stay as they are.',
+      body: `Services that match by it stop offering it as an answer. A question left with only one answer is removed too. Bookings stay as they are.${automationsText(uses)}`,
       confirmLabel: 'Delete',
       pendingLabel: 'Deleting…',
       action: () => remove.mutateAsync(tag.id),

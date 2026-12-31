@@ -1,4 +1,4 @@
-import {answersIn, answerTag, type Recipient, VARIABLES} from '../lib/automations';
+import {answersIn, answerTag, type Recipient, TEMPLATE_VARIABLES, VARIABLES} from '../lib/automations';
 import type {BookingSettings} from '../lib/booking';
 import {offered, offeredOne, SOURCE} from '../lib/i18n/languages';
 import {newsProblem} from '../lib/news';
@@ -7,7 +7,7 @@ import {SiteKeyMissing} from '../platform/api';
 import {sha256Hex} from '../platform/auth/encoding';
 import {type EmailTemplate, sendEmail} from '../platform/email';
 import {ruleText} from './automations';
-import {baseUrl, formatWhen, noticeHtml, siteLink, whenTag} from './booking-notices';
+import {baseUrl, bookLinkHtml, formatWhen, noticeHtml, SEE_BOOKING, siteLink, whenTag} from './booking-notices';
 import {type ClientLanguage, clientLanguage} from './client-language';
 import {noteEmailSent} from './email-status';
 import {filled} from './email-values';
@@ -22,7 +22,7 @@ export interface DraftEmail {
   /** Its texts in other languages, and which one to see: one clients are offered, else their first. */
   texts?: OwnTexts;
   language?: string;
-  /** A client's email with a button: "Yes, I'm coming", or "Rate your visit". */
+  /** A client's email with a button: "Yes, I'm coming", or "Rate your appointment". */
   askAttending?: boolean;
   askRating?: boolean;
   /** It brings the client back, so the real one goes as news (`bringsBack`). */
@@ -59,12 +59,12 @@ export function sampleEmail(draft: DraftEmail, ref: string, settings: BookingSet
   const fallback = (toClient && ownText(draft.texts, 'answerFallback', language.lang)) || draft.answerFallback;
   const template: EmailTemplate = {
     ref: `${ref}${language.lang === SOURCE ? '' : `-${language.lang}`}${ask ? `-${ask.name}` : ''}`,
-    variables: [...[...VARIABLES.map(v => v.name), ...answers].map(name => ({name})), ...(ask ? [{name: `${ask.name}_url`, url: true}] : [])],
+    variables: [...TEMPLATE_VARIABLES, ...answers.map(name => ({name})), ...(ask ? [{name: `${ask.name}_url`, url: true}] : [])],
   };
   return {
     subject,
     text: link ? `${body}\n\n${ask ? `${ask.label}: ` : ''}${link}` : body,
-    html: noticeHtml(body, [], link, ask?.label, written, language.lang),
+    html: bookLinkHtml(noticeHtml(body, [], link, ask?.label ?? SEE_BOOKING, written, language.lang), written === language.lang ? language.t : clientLanguage(written, settings).t),
     template,
     variables: {...samples(language), ...Object.fromEntries(answers.map(name => [name, fallback || '(their answer)'])), ...(ask ? {[`${ask.name}_url`]: siteLink('/')} : {})} as Record<string, string>,
   };

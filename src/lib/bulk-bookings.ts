@@ -25,5 +25,8 @@ export function toldOfCancel<T extends Told>(rows: readonly T[]): T[] {
   return rows.filter(b => b.invitee.email && (b.toPay || b.appointment.notifyCancelled || (b.set && sets.has(b.set.id))));
 }
 
+/** Cancelling it emails everybody who can come: a meeting poll's for several people, until it starts. Pure. */
+export const cancelTellsAll = (b: Pick<BookingAdminRow, 'everybodyEmailed' | 'startsAt'>, now: number): boolean => b.everybodyEmailed && Date.parse(b.startsAt) > now;
+
 /** Approving reads a calendar for each one, so many are sent a few at a time. */
 export const APPROVE_AT_ONCE = 10;

@@ -5,6 +5,7 @@ import {type Audience, type AutoMessage, type CampaignItem, DEFAULT_WORDING, des
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {formatTime, formatWhen} from '../booking-shared';
+import {useLeaveCheck} from '../shared';
 import {contactApi, contactSetupQuery, type MessagePayload, newsAudienceQuery, newsQuery, newsSentQuery} from '../contact-api';
 import {type OwnTexts, sameTexts} from '../../lib/own-texts';
 import {bookingSettingsQuery, contactsQuery} from '../queries';
@@ -28,14 +29,14 @@ function EmailText({form}: {form: ReturnType<typeof useForm<{subject: string; bo
   const ready = [...TEXT_RULES.subject.map(r => r(form.values.subject)), ...TEXT_RULES.body.map(r => r(form.values.body))].every(x => !x);
   return (
     <>
-      <InsertTag tags={NEWS_TAGS} onInsert={insert} />
+      <InsertTag tags={NEWS_TAGS} onInsert={insert} what="Their first name" />
       <Field id="f-subject" label="Subject" error={form.error('subject')}>
         <input {...form.field('subject')} {...used('subject')} autoComplete="off" maxLength={L.subject} />
       </Field>
-      <Field id="f-body" label="Email" error={form.error('body')} hint="Plain text: a blank line starts a new paragraph. An unsubscribe link is added below.">
+      <Field id="f-body" label="Email" error={form.error('body')} hint={`${form.values.body.length >= L.body ? `This is as long as it can be (${L.body.toLocaleString()} characters): anything after it was cut. ` : ''}Plain text: a blank line starts a new paragraph. An unsubscribe link is added below.`}>
         <textarea {...form.field('body')} {...used('body')} rows={10} maxLength={L.body} />
       </Field>
-      <PreviewAndTest draft={{subject: form.values.subject.trim(), body: form.values.body.trim()}} onPreview={contactApi.previewNews} onTest={contactApi.testNews} ready={ready} />
+      <PreviewAndTest draft={{subject: form.values.subject.trim(), body: form.values.body.trim()}} onPreview={contactApi.previewNews} onTest={contactApi.testNews} ready={ready} links />
     </>
   );
 }
@@ -121,6 +122,8 @@ function ComposeNews({draft, onClose}: {draft: NewsDraft; onClose: (draft: NewsD
   const [to, setTo] = useState(draft.to);
   const [picked, setPicked] = useState<Picked[]>(draft.picked);
   const close = () => onClose({subject: form.values.subject, body: form.values.body, to, picked});
+  // Closing keeps it; leaving the page doesn't.
+  useLeaveCheck(Boolean(form.values.subject.trim() || form.values.body.trim()));
   const audience: Audience | null = to === 'all' ? {to: 'all'} : to === 'people' ? (picked.length ? {to: 'people', ids: picked.map(p => p.id)} : null) : {to: 'list', listId: Number(to)};
   const count = useQuery(newsAudienceQuery(audience));
   const send = useMutation({
@@ -142,6 +145,7 @@ function ComposeNews({draft, onClose}: {draft: NewsDraft; onClose: (draft: NewsD
       open
       onClose={close}
       dismissible={!send.isPending}
+      ownCloseCheck
       title="Write an email"
       description="Only people who said yes to news emails get it. Close it any time: what you wrote stays while this page is open."
       onSubmit={submit}
@@ -173,7 +177,7 @@ function ComposeNews({draft, onClose}: {draft: NewsDraft; onClose: (draft: NewsD
               : !count.data
                 ? 'Counting…'
                 : count.data.yes
-                  ? `Up to ${people(count.data.yes)} will get it.${count.data.leftOut ? ` ${people(count.data.leftOut)} left out: no yes to news emails, or no address.` : ''}`
+                  ? `Up to ${people(count.data.yes)} will get it.${count.data.leftOut ? ` ${people(count.data.leftOut)} left out: no yes to news emails, no address, or blocked.` : ''}`
                   : 'Nobody here said yes to news emails yet, so there is nobody to send it to.'}
         </p>
         <EmailText form={form} />
@@ -325,7 +329,7 @@ function AskForYes({yes, readOnly, bare}: {yes: number; readOnly: boolean; bare:
           </Button>
         ) : undefined
       }>
-      {query.error ? (
+      {query.isLoadingError ? (
         <ErrorNote error={query.error} />
       ) : !settings ? (
         <LoadingBlock rows={2} />
@@ -381,7 +385,7 @@ function Automatic({messages, canSetUp, adding, onAdded}: {messages: AutoMessage
   return (
     <Card
       title="Automatic emails"
-      description="Like “We miss you” 30 days after the last visit, or a birthday wish."
+      description="Like “We miss you” 30 days after the last appointment, or a birthday wish."
       flush={messages.length > 0}
       actions={
         messages.length < L.messages && (
@@ -466,7 +470,7 @@ function SentRow({item}: {item: CampaignItem}) {
           open
           onClose={() => setOpen(false)}
           title={readableNews(item.subject)}
-          description={`Sent to ${item.sent.toLocaleString()} of ${people(item.total)}${item.leftOut ? `, ${item.leftOut.toLocaleString()} left out: they stopped news emails first` : ''}. Whoever used the unsubscribe link is skipped too, and still counted here.`}
+          description={`Sent to ${item.sent.toLocaleString()} of ${people(item.total)}${item.leftOut ? `, ${item.leftOut.toLocaleString()} left out: they stopped news emails first, or were blocked` : ''}. Whoever used the unsubscribe link is skipped too, and still counted here.`}
           footer={
             <Button variant="secondary" onClick={() => setOpen(false)}>
               Close

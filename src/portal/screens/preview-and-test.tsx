@@ -23,6 +23,18 @@ function useTestAddress(): string | null | undefined {
   return owner && own && site ? own.ownerEmail || site.settings.contactEmail || null : undefined;
 }
 
+/** A text with its web addresses as links; a full stop or a bracket after one isn't part of it. */
+const linked = (text: string) =>
+  text.split(/(https:\/\/[^\s<>"{}]*[^\s<>"{}.,;:!?)\]])/).map((part, i) =>
+    i % 2 ? (
+      <a key={i} href={part} target="_blank" rel="noopener noreferrer">
+        {part}
+      </a>
+    ) : (
+      part
+    )
+  );
+
 /** In a tab of its own: what is typed here stays. */
 const settingsLink = (
   <a className={buttonClass({variant: 'secondary', size: 'sm'})} href="/dashboard/booking-settings" target="_blank" rel="noopener noreferrer">
@@ -30,7 +42,7 @@ const settingsLink = (
   </a>
 );
 
-export function PreviewAndTest<T>({draft, onPreview, onTest, ready = true, label = 'Preview', note}: {
+export function PreviewAndTest<T>({draft, onPreview, onTest, ready = true, label = 'Preview', note, links = false}: {
   /** The email as it is typed now. */
   draft: T;
   onPreview: (draft: T) => Promise<{preview: {subject: string; text: string | null}}>;
@@ -38,6 +50,8 @@ export function PreviewAndTest<T>({draft, onPreview, onTest, ready = true, label
   ready?: boolean;
   label?: string;
   note?: string;
+  /** Web addresses in the text are links in this email (`addressLinks`, src/server/campaigns.ts). */
+  links?: boolean;
 }) {
   const toast = useToast();
   const to = useTestAddress();
@@ -70,7 +84,7 @@ export function PreviewAndTest<T>({draft, onPreview, onTest, ready = true, label
       {preview.error && <ErrorNote error={preview.error} title="No preview" />}
       {preview.data && (
         <Notice tone="info" title={preview.data.preview.subject}>
-          <span className="automation-preview">{preview.data.preview.text}</span>
+          <span className="automation-preview">{links ? linked(preview.data.preview.text ?? '') : preview.data.preview.text}</span>
           {old && <p className="field-hint">You changed the email since. Press “{label}” to see it as it is now.</p>}
         </Notice>
       )}

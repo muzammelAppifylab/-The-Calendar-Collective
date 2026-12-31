@@ -176,6 +176,55 @@ describe.skipIf(!DATABASE_URL)('meeting polls (integration, real Postgres)', () 
     expect(emails.filter(e => e.subject === 'The time is set: Summer event')).toHaveLength(3);
   });
 
+  it('a host without a schedule: its meeting moves to a free time, Monday to Friday, 9 to 5', async () => {
+    const poll = await make();
+    await answer(poll, 'Maria Lopez', [poll.timeList[0]!.id]);
+    const {bookingId} = (await choose(poll, 0)).json.poll as Poll;
+    expect(await db.availabilitySchedule.count()).toBe(0);
+    const free = (await owner.get(`/site-api/bookings/admin/${bookingId}/slots?from=${day(4)}&to=${day(17)}&tz=UTC`)).json as {days: {date: string; slots: {start: string}[]}[]};
+    const open = free.days.filter(d => d.slots.length);
+    expect(open).toHaveLength(10);
+    expect(open.every(d => ![0, 6].includes(new Date(d.date).getUTCDay()))).toBe(true);
+    expect(open[0]!.slots[0]!.start).toBe(`${open[0]!.date}T09:00:00.000Z`);
+    const moved = await owner.post(`/site-api/bookings/admin/${bookingId}/move`, {start: open[0]!.slots[0]!.start});
+    expect(moved.status, JSON.stringify(moved.json)).toBe(200);
+  });
+
+  it('staff read that everybody who can come is emailed, and who they are by name; not for one client, nor a guest they add', async () => {
+    type Seen = {everybodyEmailed: boolean; guestList: {name: string | null; email: string}[]};
+    const detail = async (id: number, who = owner) => (await who.get(`/site-api/bookings/admin/${id}`)).json.booking as Seen;
+    const row = async (id: number) => ((await owner.get('/site-api/bookings/admin?when=all')).json.items as (Seen & {id: number})[]).find(b => b.id === id)!;
+    const onCalendar = async (id: number) => ((await owner.get(`/site-api/bookings/admin/calendar?from=${day(0)}&to=${day(9)}&tz=UTC`)).json.items as {id: number; emailed: boolean}[]).find(b => b.id === id)!;
+    const poll = await make();
+    const [a, b] = poll.timeList.map(t => t.id) as [number, number];
+    await answer(poll, 'Maria Lopez', [a, b]);
+    await answer(poll, 'Max Lee', [a, b]);
+    const id = ((await choose(poll, 0)).json.poll as Poll).bookingId!;
+    expect((await owner.post(`/site-api/bookings/admin/${id}/guests`, {add: ['new@example.test'], remove: []})).status).toBe(200);
+    expect(await detail(id)).toMatchObject({everybodyEmailed: true, guestList: [{name: 'Maria Lopez'}, {name: 'Max Lee'}, {name: null, email: 'new@example.test'}]});
+    expect(await row(id)).toMatchObject({everybodyEmailed: true});
+    expect(await onCalendar(id)).toMatchObject({emailed: true});
+    // Without the right to see addresses: the names tell two masked ones apart.
+    const reader = await role('reader@example.test', ['site:booking:read'], '203.0.113.7');
+    expect((await detail(id, reader)).guestList.slice(0, 2)).toMatchObject([{name: 'Maria Lopez', email: 'm•••@example.test'}, {name: 'Max Lee', email: 'm•••@example.test'}]);
+    // The guest staff added hears nothing.
+    await runEffectsJob(db, {});
+    expect(emails.some(e => e.to === 'new@example.test')).toBe(false);
+    // Taken off: the booking is named after who still comes, and a guest staff added is nobody's name.
+    const named = async () => (await db.booking.findUniqueOrThrow({where: {id}, select: {firstName: true, lastName: true}}));
+    expect(await named()).toEqual({firstName: 'Maria Lopez', lastName: 'and 1 more'});
+    expect((await owner.post(`/site-api/bookings/admin/${id}/guests`, {add: [], remove: [0]})).status).toBe(200);
+    expect(await named()).toEqual({firstName: 'Max Lee', lastName: ''});
+    // Called off, and another time chosen: only the meeting the poll is now.
+    await owner.post(`/site-api/bookings/admin/${id}/cancel`, {});
+    const next = ((await choose(poll, 1)).json.poll as Poll).bookingId!;
+    expect([(await detail(id)).everybodyEmailed, (await detail(next)).everybodyEmailed]).toEqual([false, true]);
+    // One person who can come is an ordinary client.
+    const single = await make({title: 'Single', times: [at(10, 5), at(12, 5)]});
+    await answer(single, 'Maria Lopez', [single.timeList[0]!.id]);
+    expect((await detail(((await choose(single, 0)).json.poll as Poll).bookingId!)).everybodyEmailed).toBe(false);
+  });
+
   it('one person who can come is an ordinary client, with the ordinary emails', async () => {
     const poll = await make();
     await answer(poll, 'Maria Lopez', [poll.timeList[0]!.id]);

@@ -615,6 +615,14 @@ export async function ownerAccountId(ownerId = OWNER_ID): Promise<number> {
   return (await db.user.findUniqueOrThrow({where: {platformOwnerId: ownerId}, select: {id: true}})).id;
 }
 
+/** A role that lets these people host (`CAN_HOST`, src/server/host-people.ts): without one nobody can book them. */
+export async function letHost(...ids: number[]): Promise<void> {
+  const role = await db.role.upsert({where: {slug: 'takes-bookings'}, create: {slug: 'takes-bookings', name: 'Takes bookings'}, update: {}, select: {id: true}});
+  const permission = await db.permission.findUniqueOrThrow({where: {codename: 'site:booking:read_own'}, select: {id: true}});
+  await db.rolePermission.createMany({data: [{roleId: role.id, permissionId: permission.id}], skipDuplicates: true});
+  await db.userRole.createMany({data: ids.map(userId => ({userId, roleId: role.id})), skipDuplicates: true});
+}
+
 export async function userId(email: string): Promise<number> {
   return (await db.user.findUniqueOrThrow({where: {email}, select: {id: true}})).id;
 }

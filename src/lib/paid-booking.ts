@@ -8,6 +8,7 @@ import type {OwnTexts} from './own-texts';
  * `/thanks-provider/`; `src/server/paid-booking.ts` makes it, `PaymentOutcome.astro` shows it).
  */
 export interface PaidBooking {
+  id: number;
   status: BookingStatus;
   /** `paid_slot_taken`: the time went to someone else while the buyer paid. */
   cancelReason: string | null;

@@ -286,6 +286,15 @@ const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
         });
         dialog.addEventListener('close', () => open.focus());
       } else start();
+
+      // In the popup of `/embed.js`: Escape pressed in here closes it there. Not while a dialog or a field's own list is what it closes.
+      if (framed)
+        document.addEventListener('keydown', event => {
+          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+          if (event.target instanceof Element && event.target.closest('select, input[type="date"], input[list]')) return;
+          // Nothing in it is secret, and which website shows this page isn't known.
+          window.parent.postMessage({type: 'calendar-embed:close'}, '*');
+        });
     </script>
   </body>
 </html>

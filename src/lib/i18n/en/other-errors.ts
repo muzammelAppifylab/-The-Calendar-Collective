@@ -17,7 +17,7 @@ export const otherErrors = {
   'err.poll.again': 'Reload the page and answer again.',
 
   // A rating.
-  'err.rate.none': 'This visit can’t be rated.',
+  'err.rate.none': 'This appointment can’t be rated.',
   'err.rate.max': 'At most {max} characters.',
   'err.rate.over': 'This can’t be changed any more. Thank you for telling us.',
 

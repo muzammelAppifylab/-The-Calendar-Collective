@@ -115,7 +115,7 @@ export function AddressPicker({value, onChange, error, readOnly}: {value: number
   const list = useQuery(noticeAddressesQuery);
   const items = list.data?.items ?? [];
   if (list.isPending) return <LoadingBlock rows={2} />;
-  if (list.error) return <ErrorNote error={list.error} title="The addresses could not load" />;
+  if (list.isLoadingError) return <ErrorNote error={list.error} title="The addresses could not load" />;
   return (
     <div className="form-stack">
       <Field id="f-addressId" label="Address" error={error} hint={items.some(i => i.confirmed) ? 'It gets what a host would read, not the client’s own number or address unless you may see them.' : 'Add one: it can be used once somebody there has confirmed.'}>

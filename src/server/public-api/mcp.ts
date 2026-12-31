@@ -190,7 +190,7 @@ const TOOLS: Tool[] = [
     run: async (call, a) =>
       a.confirm === true
         ? operations.cancelBooking.run(call, a.bookingId, {reason: a.reason, emailClient: a.emailClient})
-        : about(call, a.bookingId, b => `Cancel ${b.service.title} with ${b.client.name} on ${inWords(b.start, b.timezone)}. ${!b.client.email ? 'They have no email address, so nobody tells them.' : a.emailClient === false ? 'They are not told.' : a.emailClient === true ? 'They are emailed.' : 'They are emailed if the service sends cancellation emails.'}`),
+        : about(call, a.bookingId, b => `Cancel ${b.service.title} with ${b.client.name} on ${inWords(b.start, b.timezone)}. ${!b.client.email ? 'They have no email address, so they are not emailed. For a meeting from a poll, everybody who can come is emailed.' : a.emailClient === false ? 'They are not told.' : a.emailClient === true ? 'They are emailed.' : 'They are emailed if the service sends cancellation emails.'}`),
   },
 ];
 

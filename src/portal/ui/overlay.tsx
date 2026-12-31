@@ -1,3 +1,5 @@
+import {type QueryClient, useQueryClient} from '@tanstack/react-query';
+import {useBlocker} from '@tanstack/react-router';
 import {
   createContext,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -26,27 +28,112 @@ import {Icon, type IconName} from './icon';
 
 // ---------------------------------------------------------------- dialog --
 
-function useDialog(open: boolean, onClose: () => void, dismissible: boolean) {
+/** Closes it and gives the keyboard back to what opened it. The browser does so itself, but not while another dialog (a question) still lies over the page. */
+function closeDialog(dialog: HTMLDialogElement, opener: Element | null) {
+  takeLayer(dialog);
+  dialog.close();
+  setTimeout(() => {
+    if (document.activeElement === document.body && opener instanceof HTMLElement && opener.isConnected) opener.focus({preventScroll: true});
+  });
+}
+
+/** The first thing to fill in: its own when it can be used, `null` while it isn't there (or not yet: a list still loading). */
+function firstField(body: Element): HTMLElement | null {
+  for (const node of body.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input:not([type=hidden], [type=file], [readonly]), select, textarea')) {
+    if (node.closest('fieldset:disabled, details:not([open])') || !node.getClientRects().length) continue;
+    if (node.disabled) return null;
+    // A choice starts on what is chosen.
+    return (node.type === 'radio' && body.querySelector<HTMLElement>(`input[name="${CSS.escape(node.name)}"]:checked`)) || node;
+  }
+  return null;
+}
+
+/** The open ones, the front one last: Esc is for that one. */
+const layers: HTMLDialogElement[] = [];
+const showDialog = (dialog: HTMLDialogElement) => {
+  dialog.showModal();
+  layers.push(dialog);
+};
+const takeLayer = (dialog: HTMLDialogElement) => {
+  const at = layers.lastIndexOf(dialog);
+  if (at >= 0) layers.splice(at, 1);
+};
+
+/** `toField`: it starts in its first field, also one that comes once its content has loaded. */
+function useDialog(open: boolean, onClose: () => void, dismissible: boolean, toField = false) {
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<Element | null>(null);
+  // Taken off the page while open (`{editing && <Drawer open …>}`): closed first, while it is still there.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    return () => {
+      if (!dialog) return;
+      takeLayer(dialog);
+      if (dialog.open) closeDialog(dialog, opener.current);
+    };
+  }, []);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
+    if (open && !dialog.open) {
+      opener.current = document.activeElement;
+      showDialog(dialog);
+      // The browser lands on the Close button. A dialog that starts with a field starts there: what is typed
+      // at once goes in it, and a space no longer closes the dialog.
+      const first = document.activeElement?.closest('.modal-head, .drawer-head') && dialog.querySelector<HTMLElement>('.modal-body, .drawer-body')?.querySelector<HTMLElement>('a[href], button, input, select, textarea');
+      if (first && first.matches('input:not([type=checkbox], [type=radio], [type=file], [type=date], [type=time], :disabled), textarea:not(:disabled)')) first.focus();
+    }
+    if (!open) takeLayer(dialog);
+    if (!open && dialog.open) closeDialog(dialog, opener.current);
+    const body = open && toField && dialog.querySelector('.drawer-body');
+    if (!body) return;
+    // Only until somebody is anywhere else than where the browser put them.
+    const waiting = () => document.activeElement === dialog || Boolean(document.activeElement?.closest('.drawer-head') && dialog.contains(document.activeElement));
+    const start = () => {
+      if (!waiting()) return true;
+      const field = firstField(body);
+      field?.focus();
+      return Boolean(field);
+    };
+    if (start()) return;
+    const watch = new MutationObserver(() => start() && watch.disconnect());
+    watch.observe(body, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled']});
+    return () => watch.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    // Esc: the browser closes the dialog unless we say no (a save is running).
+    // Esc, before the browser acts on it: it lets a dialog refuse only once until the next press or click, then closes it by itself.
+    const key = (event: KeyboardEvent) => {
+      // A menu or a hint inside took it, or it ends a word being composed.
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || layers.at(-1) !== dialog) return;
+      event.preventDefault();
+      if (dismissible && !event.repeat) onClose();
+    };
+    // Closed by the browser all the same: back at once, with what was typed, and then as any other way out.
+    const closed = () => {
+      if (!open || dialog.open || !dialog.isConnected) return;
+      takeLayer(dialog);
+      showDialog(dialog);
+      if (dismissible) onClose();
+    };
+    // Any other way the browser has to close it (Back on a phone).
     const cancel = (event: Event) => {
       // A file picker inside, closed without a file, says "cancel" too, and it bubbles.
       if (event.target !== dialog) return;
       event.preventDefault();
       if (dismissible) onClose();
     };
+    document.addEventListener('keydown', key);
+    dialog.addEventListener('close', closed);
     dialog.addEventListener('cancel', cancel);
-    return () => dialog.removeEventListener('cancel', cancel);
-  }, [onClose, dismissible]);
+    return () => {
+      document.removeEventListener('keydown', key);
+      dialog.removeEventListener('close', closed);
+      dialog.removeEventListener('cancel', cancel);
+    };
+  }, [open, onClose, dismissible]);
   // Where the press began: text selected in a field and let go outside is no click on the backdrop.
   const pressed = useRef(false);
   useEffect(() => {
@@ -104,6 +191,87 @@ export function Modal({open, onClose, title, description, children, footer, dism
   );
 }
 
+// ------------------------------------------------------- unsaved changes --
+
+const LEAVE: ConfirmOptions = {title: 'Leave without saving?', body: 'What you changed here is lost.', confirmLabel: 'Don’t save', cancelLabel: 'Keep editing'};
+let leftAt = 0;
+
+/** Asked once a way out: of two parts with changes, the second takes the answer of the first. */
+async function askToLeave(confirm: (options: ConfirmOptions) => Promise<boolean>): Promise<boolean> {
+  if (Date.now() - leftAt < 300) return true;
+  const ok = await confirm(LEAVE);
+  if (ok) leftAt = Date.now();
+  return ok;
+}
+
+/** Something is being saved, or was a moment ago: a form that closes with that may still be on the page. */
+const justSaved = (client: QueryClient) =>
+  client.getMutationCache().getAll().some(({state}) => state.status === 'pending' || (state.status === 'success' && Date.now() - state.submittedAt < 10_000));
+
+/** Back, a link or a reload while `unsaved`: asked first. `onLeave`: what else goes when they do leave. `ask`: a question of its own. */
+export function useLeaveGuard(unsaved: boolean, onLeave?: () => void, ask?: () => Promise<boolean>) {
+  const confirm = useConfirm();
+  const client = useQueryClient();
+  const now = useRef({unsaved, onLeave});
+  useLayoutEffect(() => {
+    now.current = {unsaved, onLeave};
+    return () => {
+      now.current = {unsaved: false, onLeave: undefined};
+    };
+  });
+  useBlocker({
+    shouldBlockFn: async () => {
+      // A save that closes the form and moves on in the same breath: no question once the form is gone, which takes a moment to draw.
+      const until = Date.now() + (justSaved(client) ? 600 : 0);
+      do await new Promise(resolve => setTimeout(resolve, 15));
+      while (now.current.unsaved && Date.now() < until);
+      if (!now.current.unsaved) return false;
+      if (!(await (ask ? ask() : askToLeave(confirm)))) return true;
+      now.current.onLeave?.();
+      return false;
+    },
+    enableBeforeUnload: unsaved,
+    disabled: !unsaved,
+  });
+}
+
+/** What stands in the form's fields, switches and rows, to tell whether a press on a button changed any of it. */
+function contentOf(dialog: HTMLElement): string {
+  const out: string[] = [];
+  for (const node of dialog.querySelectorAll('.drawer-body :is(input:not([type=search], [type=file], [readonly]), select, textarea, [role=switch], [role=radio], [aria-pressed=true], [aria-label^="Remove"], [aria-label^="Take"])')) {
+    if (node.closest('dialog') !== dialog || node.matches('[data-view-only]')) continue;
+    if (node instanceof HTMLInputElement && (node.type === 'checkbox' || node.type === 'radio')) out.push(String(node.checked));
+    else if (node instanceof HTMLInputElement || node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement) out.push(node.value);
+    else out.push(node.getAttribute('aria-checked') ?? node.getAttribute('aria-label') ?? node.textContent ?? '');
+  }
+  return JSON.stringify(out);
+}
+
+/** The first thing marked wrong comes into view and gets the focus; false = nothing is. A group's error: its first choice. */
+function focusWrong(dialog: HTMLElement): boolean {
+  const wrong = dialog.querySelector<HTMLElement>('.drawer-body :is([aria-invalid="true"], .editor-error, .field-error[role="alert"])');
+  if (!wrong) {
+    // Refused as a whole: why stands at the end of a form that can be long.
+    const why = dialog.querySelector<HTMLElement>('.drawer-body .notice-danger[role="alert"]');
+    if (why) {
+      // The Save button was off while it saved, which drops the focus.
+      if (!dialog.contains(document.activeElement) || document.activeElement === dialog) {
+        why.tabIndex = -1;
+        why.focus({preventScroll: true});
+      }
+      why.scrollIntoView({block: 'nearest'});
+    }
+    return Boolean(why);
+  }
+  // The screen saw to it itself.
+  if (document.activeElement?.matches('[aria-invalid="true"], .editor-error') && dialog.contains(document.activeElement)) return true;
+  const field = wrong.matches('[aria-invalid], [tabindex]') ? wrong : wrong.closest('fieldset, [role="group"], .field')?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)');
+  if (!field) wrong.tabIndex = -1;
+  (field ?? wrong).focus({preventScroll: true});
+  wrong.scrollIntoView({block: 'center'});
+  return true;
+}
+
 /**
  * A panel that slides in from the right: a create / edit form, a record's
  * details, a filter panel. Put the form's `<form>` around the WHOLE drawer
@@ -118,8 +286,49 @@ export function Drawer({
   footer,
   dismissible = true,
   onSubmit,
-}: DialogProps & {onSubmit?: (event: React.FormEvent<HTMLFormElement>) => void}) {
-  const {ref, onClick} = useDialog(open, onClose, dismissible);
+  ownCloseCheck = false,
+  unsaved,
+  startInField = Boolean(onSubmit),
+}: DialogProps & {
+  onSubmit?: (event: React.FormEvent<HTMLFormElement>) => void;
+  /** The screen asks about unsaved changes itself, however they leave. */
+  ownCloseCheck?: boolean;
+  /** Whether leaving loses something. Left out: once something in the form was changed (a field with `data-view-only` only picks what is shown). False where nothing can be lost: a result shown after saving, a form that only looks things up. */
+  unsaved?: boolean;
+  /** The focus starts in the first field. A form does. */
+  startInField?: boolean;
+}) {
+  // A form somebody changed doesn't go by a slip (Esc, the ×, a click beside it, Back, a reload) without a question.
+  const confirm = useConfirm();
+  const [touched, setTouched] = useState(false);
+  // Also when a saved form starts over ("Invite someone else").
+  useEffect(() => {
+    if (!open || unsaved === false) setTouched(false);
+  }, [open, unsaved]);
+  const asks = open && Boolean(onSubmit) && !ownCloseCheck && (unsaved ?? touched);
+  useLeaveGuard(asks, onClose);
+  const dismiss = () => {
+    if (!asks) return onClose();
+    void askToLeave(confirm).then(ok => ok && onClose());
+  };
+  const {ref, onClick} = useDialog(open, dismiss, dismissible, startInField);
+  // What a button changed (a row added, taken out or moved), not what it only opened.
+  const pressed = (event: React.MouseEvent) => {
+    const dialog = ref.current;
+    const button = (event.target as Element).closest('button');
+    if (touched || !dialog || !button || button.type === 'submit' || button.closest('dialog') !== dialog || button.closest('.drawer-head, .drawer-foot') || button.matches('[aria-haspopup], [aria-expanded], [role=tab]')) return;
+    const before = contentOf(dialog);
+    setTimeout(() => dialog.open && contentOf(dialog) !== before && setTouched(true));
+  };
+  // A save refused, here or by the server: to what is wrong, unless they are busy elsewhere by then.
+  const checking = useRef(false);
+  const check = () => {
+    if (checking.current && dismissible && ref.current?.open && focusWrong(ref.current)) checking.current = false;
+  };
+  useEffect(check);
+  const moved = () => {
+    checking.current = false;
+  };
   const id = useId();
   const content = (
     <>
@@ -128,7 +337,7 @@ export function Drawer({
           <h2 id={`${id}-title`}>{title}</h2>
           {description && <p>{description}</p>}
         </div>
-        <IconButton icon="x" label="Close" size="sm" onClick={onClose} disabled={!dismissible} />
+        <IconButton icon="x" label="Close" size="sm" onClick={dismiss} disabled={!dismissible} />
       </div>
       <div className="drawer-body">{children}</div>
       {footer && <div className="drawer-foot">{footer}</div>}
@@ -138,7 +347,23 @@ export function Drawer({
     <dialog ref={ref} className="drawer" aria-labelledby={`${id}-title`} onClick={onClick}>
       {open &&
         (onSubmit ? (
-          <form className="drawer-box" noValidate onSubmit={onSubmit}>
+          <form
+            className="drawer-box"
+            noValidate
+            onSubmit={event => {
+              // One of another form inside (an item added in a dialog of its own) is no save of this one.
+              if (event.target !== event.currentTarget) return;
+              onSubmit(event);
+              checking.current = true;
+              setTimeout(check);
+            }}
+            onPointerDownCapture={moved}
+            onKeyDownCapture={moved}
+            onClickCapture={pressed}
+            onChange={event => {
+              const field = event.target as Element;
+              if (field.closest('dialog') === ref.current && !field.matches('[type=search], [data-view-only]')) setTouched(true);
+            }}>
             {content}
           </form>
         ) : (

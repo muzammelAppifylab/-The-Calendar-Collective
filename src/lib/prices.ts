@@ -3,8 +3,10 @@
  * for a booking of that length. Every place that shows or charges a price asks here; the amount itself is always the
  * catalogue's. Browser-safe and pure.
  */
+import type {BookingAdminRow} from './booking';
 import {formatMoney} from './format';
 import type {BrowserSay} from './i18n/translate';
+import type {Money} from './sales';
 
 /** The one price of a length (one of the service's `durationOptions`). */
 export interface LengthPrice {
@@ -102,3 +104,37 @@ export const PAID_HOW_LABELS: Record<PaidHow, string> = {cash: 'Cash', card: 'Ca
 
 /** "Always the same words": the page, the emails and the dashboard say it alike. */
 export const toPayText = (amount: string) => `To pay at the location: ${amount}`;
+
+type PaidBooking = Pick<BookingAdminRow, 'priceKey' | 'status' | 'cancelReason' | 'needsRefund' | 'refundedAt' | 'fromPackage' | 'fromMembership' | 'staffMade'> & {
+  due: Pick<NonNullable<BookingAdminRow['due']>, 'amountMinor' | 'currency' | 'paidAt'> | null;
+};
+
+/** Cancelled for one of these: it was never confirmed, so nothing was paid. */
+const UNPAID = ['payment_failed', 'payment_timeout', 'declined', 'withdrawn', 'not_answered'];
+
+/**
+ * What a booking cost and how it was paid, in a few words. `priceName`: a price key as an amount, by today's prices; null when it
+ * can't be read. `paid`: what was really paid online (in the drawer and the CSV); null = not known, and then no amount is said.
+ */
+export function paymentWords(b: PaidBooking, priceName: (key: string) => string | null, paid: Money | null | undefined, money: (amountMinor: number, currency: string) => string): string {
+  if (b.due) {
+    const amount = money(b.due.amountMinor, b.due.currency);
+    return b.due.paidAt ? `${amount}, ${b.priceKey ? 'paid at the location' : 'paid outside the site'}` : b.status === 'CANCELLED' ? `${amount}, not paid` : toPayText(amount);
+  }
+  if (b.fromPackage) return 'Paid with a slot from a package';
+  if (b.fromMembership) return 'Included in membership';
+  // Without a price, but paid online: staff had confirmed it without the payment that came in after all.
+  const took = paid && money(paid.amountMinor, paid.currency);
+  if (!b.priceKey) return b.needsRefund ? (took ? `${took}, paid online` : 'Paid online') : b.refundedAt ? (took ? `${took}, refunded` : 'Refunded') : 'Free';
+  const amount = priceName(b.priceKey);
+  const charged = paid === undefined ? amount : took;
+  // Never paid: still waiting, or called off before it was.
+  if (b.status === 'PENDING_PAYMENT' || b.status === 'PENDING_APPROVAL') return amount ? `${amount}, not paid yet` : 'Not paid yet';
+  if (b.cancelReason && UNPAID.includes(b.cancelReason) && !b.needsRefund && !b.refundedAt) return amount ? `${amount}, not paid` : 'Not paid';
+  // Staff who book for a client take the money themselves: never shown as if it was paid here.
+  if (b.staffMade) return amount ? `${amount}, not paid online` : 'Not paid online';
+  if (b.refundedAt) return charged ? `${charged}, refunded` : 'Refunded';
+  // Cancelled with nothing owed: it was never paid.
+  if (b.status === 'CANCELLED' && !b.needsRefund) return amount ?? 'Not paid online';
+  return charged ? `${charged}, paid online` : 'Paid online';
+}

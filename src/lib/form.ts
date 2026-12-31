@@ -1,3 +1,4 @@
+import {afterPress} from './after-press';
 import {hasTexts, languageHeader, t} from './i18n/page';
 import type {Rule} from './rules';
 
@@ -174,7 +175,7 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
       group.addEventListener('focusout', event => {
         if (group.contains(event.relatedTarget as Node | null)) return;
         touched.add(name);
-        show(name, check(name));
+        afterPress(() => show(name, check(name)));
       });
       continue;
     }
@@ -182,7 +183,7 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
     if (!input) continue;
     input.addEventListener('blur', () => {
       touched.add(name);
-      show(name, check(name));
+      afterPress(() => show(name, check(name)));
     });
     input.addEventListener('input', () => {
       serverErrors.delete(name);

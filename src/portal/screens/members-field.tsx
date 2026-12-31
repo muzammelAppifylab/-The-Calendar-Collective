@@ -69,7 +69,7 @@ export function MembersField({value, onChange, paid, oneAtATime, apart, error}: 
       )}
       {value.free && paid && value.visits && (abilities?.managePayments || abilities?.seePayments) && (
         <p className="field-hint">
-          To share slots over several services, make a{' '}
+          To share slots over several appointments, make a{' '}
           <a href="/dashboard/payments?tab=packages" target="_blank" rel="noopener noreferrer">
             package under Payments (opens a new tab)
           </a>
@@ -77,7 +77,7 @@ export function MembersField({value, onChange, paid, oneAtATime, apart, error}: 
         </p>
       )}
       {value.free && paid && value.visits !== '1' && oneAtATime && (
-        <p className="field-hint">A client can have only one upcoming booking of this appointment, so members book the next visit after the last one. Change “Upcoming bookings per client” below to let them book ahead.</p>
+        <p className="field-hint">A client can have only one upcoming booking of this appointment, so members book the next one after the last. Change “Upcoming bookings per client” below to let them book ahead.</p>
       )}
       {on && (
         <fieldset className="checkbox-group">

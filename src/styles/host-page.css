@@ -221,6 +221,11 @@
   font-size: 0.875rem;
 }
 
+/* The card's own gap is between its lines. */
+.host-link .host-item-desc {
+  margin: 0;
+}
+
 .team-people {
   display: flex;
   flex-wrap: wrap;
@@ -302,6 +307,8 @@ a.team-person:focus-visible {
   }
 }
 
-.host-item-facts svg {
+.host-item-facts svg,
+.host-zone svg,
+.host-site svg {
   flex: none;
 }

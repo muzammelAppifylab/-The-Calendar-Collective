@@ -36,10 +36,10 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
     if (!open) setHostId(null);
   }, [open]);
   useEffect(() => {
-    if (limits.data) form.reset(limitValuesOf(limits.data.limits));
-    // Refill only when another host's limits arrive.
+    if (open && limits.data) form.reset(limitValuesOf(limits.data.limits));
+    // On opening (what was typed and cancelled is gone), and when another host's limits arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [limits.data]);
+  }, [open, limits.data]);
 
   const save = useMutation({
     mutationFn: (values: LimitValues) => bookingApi.saveHostLimits({...(hostId ? {hostId} : {}), ...limitsPayload(values)}),
@@ -60,6 +60,8 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
   // Something typed that can't be saved counts too: Save says what is wrong with it.
   const changed = saved !== null && LIMIT_KEYS.some(key => String(form.values[key]).trim() !== (saved[key] === null ? '' : String(saved[key])));
 
+  const [groupChanged, setGroupChanged] = useState(false);
+
   const close = () => {
     if (save.isPending) return;
     save.reset();
@@ -72,6 +74,7 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
       open={open}
       onClose={close}
       dismissible={!save.isPending}
+      unsaved={!readOnly && (changed || groupChanged)}
       title="Meeting limits"
       description="The most meetings a host takes across all their appointments. Each appointment can have its own limits too: whichever is reached first applies."
       onSubmit={readOnly ? event => event.preventDefault() : form.submit(values => save.mutate(values))}
@@ -88,7 +91,7 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
             <Button variant="secondary" onClick={close} disabled={save.isPending}>
               Cancel
             </Button>
-            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={limits.isPending || Boolean(limits.error) || !changed}>
+            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={!limits.data || !changed}>
               Save limits
             </Button>
           </>
@@ -106,7 +109,7 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
             />
           </Field>
         )}
-        {limits.error ? (
+        {limits.isLoadingError ? (
           <ErrorNote error={limits.error} title="The limits could not load" />
         ) : limits.isPending ? (
           <LoadingBlock rows={3} />
@@ -118,7 +121,7 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
                 <LimitInputs field={form.field} error={form.error} values={form.values} />
               </div>
             </ReadOnlyFields>
-            <LimitGroupsEditor key={hostId ?? 'me'} hostId={hostId} readOnly={readOnly} />
+            <LimitGroupsEditor key={hostId ?? 'me'} hostId={hostId} readOnly={readOnly} onChanged={setGroupChanged} />
           </>
         )}
         {fieldError && <ErrorNote error={save.error} title="Not saved" />}

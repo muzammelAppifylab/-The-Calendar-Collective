@@ -67,6 +67,7 @@ export async function tellEmptySearches(db: PrismaClient, now = new Date()): Pro
           'You get this at most once a week for each service. You can turn it off in Booking settings.',
         ].join('\n'),
         path: '/dashboard/availability',
+        button: 'Open Availability',
       });
     } catch (error) {
       // Not sent: the next run tries again.

@@ -7,7 +7,7 @@
  * only). With two-step sign-in on, the first step answers a challenge and the
  * authenticator step (`/site-api/auth/login/two-factor`) finishes it; `?mfa=<challenge>`
  * opens that step directly (a one-click sign-in from the dashboard, owner.ts). `?notice=`
- * explains why the visitor landed here (a dashboard link that expired).
+ * explains why the visitor landed here (a dashboard link that expired, an account just deleted).
  */
 import AuthShowcase from '../../components/AuthShowcase.astro';
 import DemoLogin from '../../platform/DemoLogin.astro';
@@ -121,6 +121,7 @@ const {site, viewer} = await staticContext(Astro.request);
       'owner-link': 'That sign-in link has expired or was already used. Press “View as admin” again, or sign in below.',
       expired: 'That sign-in took too long. Sign in again.',
       suspended: 'This account is suspended. Contact the site owner.',
+      deleted: 'Your account is deleted.',
     };
 
     const params = new URLSearchParams(window.location.search);
@@ -130,6 +131,11 @@ const {site, viewer} = await staticContext(Astro.request);
     const noticeBox = $('login-notice');
     if (notice && NOTICES[notice]) {
       noticeBox.textContent = NOTICES[notice];
+      // The one that is no problem.
+      if (notice === 'deleted') {
+        noticeBox.className = 'notice notice-ok';
+        noticeBox.setAttribute('role', 'status');
+      }
       noticeBox.hidden = false;
     }
     keepNext();
@@ -182,7 +188,7 @@ const {site, viewer} = await staticContext(Astro.request);
       const {result} = await postJson(siteFetch, '/site-api/auth/code', {email: address, next});
       if (result.ok) {
         email = address;
-        $('email-code-lead').textContent = `If ${address} has an account here, we sent it a 6-digit code. It works for 10 minutes. Check your spam folder if it isn't there.`;
+        $('email-code-lead').textContent = `If ${address} has an account here, we sent it a 6-digit code. It works for 30 minutes. Check your spam folder if it isn't there.`;
       }
       return result;
     }

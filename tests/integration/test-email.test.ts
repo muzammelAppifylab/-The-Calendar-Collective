@@ -76,7 +76,7 @@ describe.skipIf(!DATABASE_URL)('a test of a booking email (integration, real Pos
     expect((await host.post(URL, reminder)).status).toBe(200);
     expect(emails.at(-1)!.text).toBe(seen.text);
     expect(emails.at(-1)!.html).toMatch(/<a href="https?:\/\/[^/"]+\/"[^>]*>Yes, I[^<]*m coming<\/a>/);
-    expect(((await host.post('/site-api/automations/preview', {...draft, askRating: true})).json.preview as {text: string}).text).toContain('Rate your visit: ');
+    expect(((await host.post('/site-api/automations/preview', {...draft, askRating: true})).json.preview as {text: string}).text).toContain('Rate your appointment: ');
     expect(((await host.post('/site-api/automations/preview', {...reminder, recipient: 'host'})).json.preview as {text: string}).text).not.toContain('coming');
   });
 

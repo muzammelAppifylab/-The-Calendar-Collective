@@ -1,6 +1,7 @@
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
+import {withoutTags} from '../../lib/activity';
 import {type Audience, type AutoMessage, type CampaignItem, type CampaignStatus, MOMENTS, type Moment, NEWS_LIMITS as L, newsProblem, newsTextProblem} from '../../lib/news';
 import {audit} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
@@ -203,7 +204,7 @@ export const contactEmailRoutes = new Hono()
       ? await c.var.db.campaign.updateMany({where: {id, eventId: null, status: 'stopped', recipients: {some: {status: 'waiting'}}}, data: {status: 'sending', problem: null, finishedAt: null, tries: 0, nextAt: new Date()}})
       : null;
     if (!done?.count) return c.json(problem('nothing_left', 'There is nothing left to send of this email.'), 409);
-    background(c, kickCampaign(c.req.url, id!));
+    background(c, kickCampaign(c.req.url, id!, 1, true));
     return c.json({ok: true});
   })
 
@@ -234,9 +235,9 @@ export const contactEmailRoutes = new Hono()
 
   .delete('/emails/messages/:id', withViewer, requireAuth, refuseDemo, manage, emails, withDb, async c => {
     const id = idOf(c.req.param('id'));
-    const done = id ? await c.var.db.contactMessage.deleteMany({where: {id}}) : null;
-    if (!done?.count) return c.json(problem('not_found', 'No such automatic email.'), 404);
-    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'contact_message_deleted', target: ['contact_message', String(id)]});
+    const [gone] = id ? await c.var.db.$queryRaw<{subject: string}[]>`DELETE FROM "contact_messages" WHERE "id" = ${id} RETURNING "subject"` : [];
+    if (!gone) return c.json(problem('not_found', 'No such automatic email.'), 404);
+    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'contact_message_deleted', target: ['contact_message', String(id)], meta: {name: withoutTags(gone.subject)}});
     return c.json({ok: true});
   })
 

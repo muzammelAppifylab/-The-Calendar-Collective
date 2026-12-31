@@ -13,7 +13,7 @@ import {drainWebhooks, webhookDeps} from '../../src/server/webhooks/deliver';
 import {newWebhookSecret} from '../../src/server/webhooks/sign';
 import {sendJob} from '../../src/platform/background';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, emails, letHost, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
 
 /**
  * Database round trips per request (performance.md: at most ~5 in a row). Every statement the app's
@@ -145,6 +145,7 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
   it('round robin over 5 hosts and collective over 3: slots, book, cancel', async () => {
     await db.user.createMany({data: [1, 2, 3, 4, 5].map(n => ({email: `p${n}@example.test`, passwordHash: 'x', name: `Pool ${n}`}))});
     const hosts = (await db.user.findMany({where: {email: {startsWith: 'p'}}, select: {id: true}, orderBy: {id: 'asc'}})).map(u => ({userId: u.id}));
+    await letHost(...hosts.map(h => h.userId));
     const base = {durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek};
     expect((await admin.post('/site-api/appointments/manage', {...base, title: 'Team call', assignment: 'ROUND_ROBIN', rrMode: 'EQUAL', hosts})).status).toBe(201);
     expect((await admin.post('/site-api/appointments/manage', {...base, title: 'Panel', assignment: 'COLLECTIVE', hosts: hosts.slice(0, 3)})).status).toBe(201);

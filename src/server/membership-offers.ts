@@ -32,14 +32,14 @@ export async function membershipOffers(db: PrismaClient, requestUrl: string): Pr
   const prices = catalogue.data.prices.flatMap(p => (p.interval === 'month' || p.interval === 'year' ? [{...p, interval: p.interval}] : [])).slice(0, 100);
   const [services, packages] = !prices.length
     ? [[], []]
-    : await Promise.all([db.$queryRaw<{slug: string; title: string; texts: Prisma.JsonValue; plans: Prisma.JsonValue; only: boolean; free: boolean}[]>`
-        SELECT a."slug", a."title", a."texts", a."member_plans" AS "plans", a."members_only" AS "only",
+    : await Promise.all([db.$queryRaw<{slug: string; title: string; texts: Prisma.JsonValue; plans: Prisma.JsonValue; only: boolean; free: boolean; visits: number | null}[]>`
+        SELECT a."slug", a."title", a."texts", a."member_plans" AS "plans", a."members_only" AS "only", a."member_visits"::int AS "visits",
           a."member_free" AND (EXISTS (SELECT 1 FROM "appointment_prices" p WHERE p."appointment_id" = a."id") OR EXISTS (SELECT 1 FROM "appointment_length_prices" p WHERE p."appointment_id" = a."id")) AS "free"
         FROM "appointments" a WHERE (a."members_only" OR a."member_free") AND ${LISTED} ORDER BY a."position", a."id" LIMIT ${SERVICES.read}`,
       db.package.findMany({where: {priceKey: {in: prices.map(p => p.key)}}, select: {priceKey: true}, take: 100})]);
   const inPackage = new Set(packages.map(p => p.priceKey));
   const named = (key: string, which: 'only' | 'free'): MembershipService[] =>
-    services.filter(s => s[which] && plansOf(s.plans).some(p => p.key === key)).slice(0, SERVICES.named).map(s => ({slug: s.slug, title: s.title, ...listTexts(s.texts)}));
+    services.filter(s => s[which] && plansOf(s.plans).some(p => p.key === key)).slice(0, SERVICES.named).map(s => ({slug: s.slug, title: s.title, ...listTexts(s.texts), ...(which === 'free' && s.visits !== null ? {visits: s.visits} : {})}));
   return {
     ready: catalogue.data.ready,
     items: prices.map(p => {

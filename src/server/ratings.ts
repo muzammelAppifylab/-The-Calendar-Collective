@@ -1,5 +1,6 @@
 import {Prisma} from '../generated/prisma/client';
 import {STATS_TIMEZONE} from '../lib/analytics';
+import {RATING_TEXT} from '../lib/automations';
 import {type PublicRating, RATING_LIMITS as L, type RatingReport, type RatingSaid} from '../lib/ratings';
 import {DontRetry} from '../platform/background';
 import {cache} from '../platform/cache';
@@ -35,8 +36,7 @@ export async function ratedBookingId(ref: string): Promise<number | null> {
 
 /** Its words; while nobody rewrote them, each client reads them in their own language (`ruleText`, automations.ts). */
 export const ASK = {
-  subject: 'How was {{event}}?',
-  body: 'Hi {{invitee_first_name}},\n\nThank you for coming to {{event}}. How was it?\n\nIt takes a few seconds, and it helps us do better.',
+  ...RATING_TEXT,
   offsetMin: 60,
 };
 

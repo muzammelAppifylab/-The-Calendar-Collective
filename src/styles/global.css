@@ -134,6 +134,8 @@
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
 }
 
+/* Dark is for screens: paper is always light. */
+@media screen {
 :root[data-theme='dark'] {
   color-scheme: dark;
 
@@ -181,6 +183,7 @@
   --shadow-lg: 0 24px 48px -12px rgb(0 0 0 / 0.7);
   --overlay: rgb(4 5 8 / 0.65);
 }
+}
 
 /* The dashboard only (App.astro's body): Zapier's warm off-white canvas behind white cards.
    Same contrast as the cool greys (--subtle stays above 5.5:1 on --surface). Dark keeps its neutrals. */
@@ -191,14 +194,16 @@
   --line-strong: #d8d4cc;
 }
 
-:root[data-theme='dark'] .app-body {
-  --surface: #111318;
-  --hover: #1d2028;
-  --line: #23262f;
-  --line-strong: #343846;
+@media screen {
+  :root[data-theme='dark'] .app-body {
+    --surface: #111318;
+    --hover: #1d2028;
+    --line: #23262f;
+    --line-strong: #343846;
+  }
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .app-body {
     --surface: #111318;
     --hover: #1d2028;
@@ -207,7 +212,7 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     color-scheme: dark;
 
@@ -1200,7 +1205,19 @@ hr {
   opacity: 0.7;
 }
 
-@media (max-width: 860px) {
+/* Every menu item, on a screen that just holds them: closer together, so the name stays whole. */
+@media (max-width: 1100px) {
+  .site-header-inner {
+    column-gap: 16px;
+  }
+
+  .site-nav a {
+    padding-inline: 8px;
+  }
+}
+
+/* Two rows from here: the name would be cut. The home page's hero follows (home.css). */
+@media (max-width: 1000px) {
   .site-header {
     padding: 10px 0 4px;
   }
@@ -1216,7 +1233,9 @@ hr {
     padding-top: 8px;
   }
 
+  /* Beside the buttons, however long the name: never a row of its own. */
   .site-header-inner .brand {
+    flex: 1 1 0;
     min-height: 40px;
   }
 
@@ -1250,6 +1269,13 @@ hr {
 
   .site-nav:has([data-offer]:not([hidden])) a {
     padding-inline: 8px;
+  }
+}
+
+/* The name needs the room, and "Book" is in the menu right under it. */
+@media (max-width: 420px) {
+  .site-header .session .header-cta {
+    display: none;
   }
 }
 
@@ -2457,3 +2483,93 @@ hr {
 .ms-accent-tag-4 { --accent: var(--tag-4-fill); --accent-soft: var(--tag-4-soft); --accent-text: var(--tag-4-ink); --accent-hover: color-mix(in srgb, var(--tag-4-fill) 85%, var(--ink)); }
 .ms-accent-tag-5 { --accent: var(--tag-5-fill); --accent-soft: var(--tag-5-soft); --accent-text: var(--tag-5-ink); --accent-hover: color-mix(in srgb, var(--tag-5-fill) 85%, var(--ink)); }
 .ms-accent-tag-6 { --accent: var(--tag-6-fill); --accent-soft: var(--tag-6-soft); --accent-text: var(--tag-6-ink); --accent-hover: color-mix(in srgb, var(--tag-6-fill) 85%, var(--ink)); }
+
+/* Under a booking page's panel (book-page.css): the same space at the sides as the panel's own `.wrap`. */
+.bk-help {
+  padding-inline: 20px;
+}
+
+/* The footer of a page without the website around it (`bare`), on whatever page. */
+.bare-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-6);
+}
+
+.bare-footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.bare-footer-brand:hover {
+  color: var(--ink);
+}
+
+.bare-footer-brand:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.bare-footer-brand :is(.brand-logo, .brand-monogram) {
+  --brand-size: 20px;
+}
+
+.bare-footer > a:not(.bare-footer-brand) {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* The visitor's language (LanguageSelect.astro): as quiet as the links beside it. */
+.lang-choice {
+  display: inline-flex;
+}
+
+.lang-choice select {
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.lang-choice select:hover {
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.lang-choice select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* The list itself opens on the page's own colours, also in the dark. */
+.lang-choice option {
+  background: var(--card);
+  color: var(--ink);
+}
+
+/* Read out, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -6,7 +6,7 @@ import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {runBookingCleanup} from '../../src/server/booking-notices';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /**
  * Single-use links against a real Postgres (docs/CALENDLY-PARITY-DESIGN.md step 2.3): made, listed and
@@ -150,6 +150,7 @@ describe.skipIf(!DATABASE_URL)('single-use links (integration, real Postgres)', 
   it('a round-robin link: 20 racing over 3 hosts still make one booking', async () => {
     await db.user.createMany({data: [3, 4, 5].map(n => ({email: `p${n}@example.test`, passwordHash: 'x', name: `Pool ${n}`}))});
     const hosts = await Promise.all([3, 4, 5].map(async n => ({userId: await userId(`p${n}@example.test`)})));
+    await letHost(...hosts.map(h => h.userId));
     const made = await admin.post('/site-api/appointments/manage', appointment({assignment: 'ROUND_ROBIN', hosts}));
     expect(made.status).toBe(201);
     const created = await admin.post('/site-api/one-off-links', {appointmentId: (made.json.appointment as {id: number}).id, maxUses: 2});

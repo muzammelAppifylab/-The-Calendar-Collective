@@ -2,7 +2,7 @@ import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
 import {type BookingAdminRow, BOOKING_LIMITS as L, type BulkAction, type BulkAnswer} from '../../lib/booking';
-import {APPROVE_AT_ONCE, bookingsFor, bulkChoices, toldOfCancel} from '../../lib/bulk-bookings';
+import {APPROVE_AT_ONCE, bookingsFor, bulkChoices, cancelTellsAll, toldOfCancel} from '../../lib/bulk-bookings';
 import {bookingApi} from '../booking-api';
 import {formatWhen} from '../booking-shared';
 import {Button, Notice, useConfirm, useToast} from '../ui';
@@ -69,7 +69,9 @@ export function useBulkAction() {
     onSettled: () => queryClient.invalidateQueries({queryKey: ['bookings']}),
   });
   const ask = (rows: BookingAdminRow[], action: BulkAction, onDone?: () => void) => {
-    const reachable = rows.filter(b => b.invitee.email).length;
+    // A meeting poll's booking: each of the people who can come.
+    const voters = action === 'cancel' ? rows.reduce((n, b) => n + (cancelTellsAll(b, Date.now()) ? b.guestCount : 0), 0) : 0;
+    const reachable = rows.filter(b => b.invitee.email).length + voters;
     const told = `${reachable === 0 ? 'Nobody has an email address, so nobody is told' : `${reachable} ${reachable === 1 ? 'person' : 'people'} can be told by email`}`;
     let reason = '';
     // Left alone: as each service says (a request that is declined: told).
@@ -81,7 +83,7 @@ export function useBulkAction() {
     const listen = (say: (done: number) => void) => void (progress = say);
     const groupOf = action === 'approve' ? APPROVE_AT_ONCE : L.bulk;
     const paid = action === 'cancel' && rows.some(b => !b.toPay && refundNote(b));
-    const byDefault = toldOfCancel(rows).length;
+    const byDefault = toldOfCancel(rows).length + voters;
     const text: Record<BulkAction, {title: string; body: string; label: string}> = {
       cancel: {title: `Cancel ${many(rows.length)}?`, body: `${reachable ? 'Their times open up for others.' : `${told}.`}${paid ? ' Whoever has paid is owed a refund: send it back the way they paid.' : ''}`, label: `Cancel ${many(rows.length)}`},
       no_show: {title: `Mark ${many(rows.length)} as ${rows.length === 1 ? 'a no-show' : 'no-shows'}?`, body: `${told}, if their appointment sends no-show emails.`, label: 'Mark as no-show'},
@@ -98,6 +100,7 @@ export function useBulkAction() {
               many
               id="bulk-reason"
               reachable={reachable > 0}
+              unseen={voters > 0 && voters === reachable}
               start={action === 'decline' || byDefault > 0}
               hint={action === 'cancel' && byDefault < reachable ? `${byDefault} of ${reachable} are told: the other appointments send no cancellation email. To tell everyone, untick this and tick it again.` : `${told}.`}
               ticked={`${told}.`}

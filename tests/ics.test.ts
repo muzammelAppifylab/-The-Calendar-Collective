@@ -77,6 +77,13 @@ describe('booking calendar file', () => {
     expect(cancelled).not.toContain('Join:');
   });
 
+  it('its link is called what can still be done there', () => {
+    const said = (changes: BookingIcsInput['changes']) => bookingIcs({...base, changes}).replaceAll('\r\n ', '');
+    expect(said('move')).toContain('Change: https');
+    expect(said(null)).toContain('See your booking: https');
+    expect(said(null)).not.toContain('cancel');
+  });
+
   it('folds long lines at 75 octets without splitting a character', () => {
     const line = `SUMMARY:${'Café 🎉 '.repeat(12)}`;
     const folded = foldLine(line);

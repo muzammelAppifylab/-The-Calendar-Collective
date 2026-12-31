@@ -9,7 +9,7 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {TAG_NAMES, TAGS} from '../booking-shared';
 import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
-import {useMe} from '../shared';
+import {useLeaveCheck, useMe} from '../shared';
 import {BlockedPeople} from './blocked-people';
 import {ClientLanguages} from './client-languages';
 import {OtherLanguages} from './other-languages';
@@ -44,7 +44,7 @@ export function BookingSettings() {
 
   return (
     <div className="app-page app-page-narrow screen-booking-settings">
-      <PageHeader title="Booking settings" description="Rules for every service on this site." actions={readOnly ? <ReadOnlyBadge /> : undefined} />
+      <PageHeader title="Booking settings" description="Rules for every appointment on this site." actions={readOnly ? <ReadOnlyBadge /> : undefined} />
 
       {!s ? (
         <Card>
@@ -132,7 +132,7 @@ function WhoCanBook({settings, readOnly}: {settings: Settings; readOnly: boolean
   });
   const now = {...settings, ...(save.isPending ? save.variables : {})};
   return (
-    <Card title="Who can book" description="One service can still ask its clients to sign in: edit it, then “Who can book”.">
+    <Card title="Who can book" description="One appointment can still ask its clients to sign in: edit it, then “Who can book”.">
       <div className="bs-rows">
         <div className="bs-row">
           <Switch
@@ -148,7 +148,7 @@ function WhoCanBook({settings, readOnly}: {settings: Settings; readOnly: boolean
           <div className="bs-row">
             <Switch
               label="Allow paying without an account"
-              description="The same for services that are paid online."
+              description="The same for appointments that are paid online."
               checked={now.guestPayEnabled}
               pending={save.isPending && save.variables.guestPayEnabled !== undefined}
               disabled={readOnly || save.isPending}
@@ -204,11 +204,12 @@ function OneSetting(p: {
     },
   });
   const id = `${p.name}-form`;
+  useLeaveCheck(form.values[p.name]!.trim() !== saved);
   return (
     <Card title={p.title} description={p.description} footer={saveFoot(id, {changed: form.values[p.name]!.trim() !== saved, pending: save.isPending, readOnly: Boolean(p.readOnly)})}>
       <form id={id} className="form-stack" onSubmit={form.submit(v => save.mutate(v[p.name]!.trim() || null))} noValidate>
         <Field id={`f-${p.name}`} label={p.label} optional error={form.error(p.name)} hint={p.hint}>
-          <input {...form.field(p.name)} type={p.type} autoComplete="off" maxLength={p.type === 'email' ? L.email : L.url} readOnly={p.readOnly} />
+          <input {...form.field(p.name)} type={p.type} autoComplete="off" maxLength={p.type === 'email' ? L.email : L.url} disabled={p.readOnly} />
         </Field>
         {save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length) && <ErrorNote error={save.error} title="Not saved" />}
       </form>
@@ -233,7 +234,7 @@ function TellNoTimes({on, reachable}: {on: boolean; reachable: boolean}) {
         <div className="bs-row">
           <Switch
             label="Email the site owner about it"
-            description={reachable ? 'At most once a week for each service. Goes to the owner’s email, or the contact email.' : 'First add the owner’s email or a contact email above, so there is somewhere to send it.'}
+            description={reachable ? 'At most once a week for each appointment. Goes to the owner’s email, or the contact email.' : 'First add the owner’s email or a contact email above, so there is somewhere to send it.'}
             checked={reachable && (save.isPending ? save.variables : on)}
             pending={save.isPending}
             disabled={!reachable || save.isPending}
@@ -319,7 +320,7 @@ function WordsForm({settings, readOnly}: {settings: Settings; readOnly: boolean}
       queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
       form.reset(valuesOf(data.settings));
       setWritten(undefined);
-      toast.success('Saved. Clients now read your words.');
+      toast.success(WORDS.some(w => data.settings[w.name]) ? 'Saved. Clients now read your words.' : 'Saved. Clients read our own words again.');
     },
     onError: error => {
       if (error instanceof ApiError) form.setServerErrors(error.fields);
@@ -331,12 +332,13 @@ function WordsForm({settings, readOnly}: {settings: Settings; readOnly: boolean}
   const typed = {wordHost: form.values.wordHost.trim() || null, wordEvent: form.values.wordEvent.trim() || null, wordGuest: form.values.wordGuest.trim() || null};
   const say = sayWith(typed);
   const changed = Boolean(written) || WORDS.some(w => typed[w.name] !== settings[w.name]);
+  useLeaveCheck(changed);
   return (
     <Card title="Your own words" description="What clients read on your booking pages and in booking emails. Your dashboard keeps its own words." footer={saveFoot('words-form', {changed, pending: save.isPending, readOnly})}>
       <form id="words-form" className="form-stack" onSubmit={form.submit(() => save.mutate({...typed, ...(written ? {texts: Object.fromEntries(WORDS.map(w => [w.name, written[w.name] ?? {}]))} : {})}))} noValidate>
         {WORDS.map(w => (
           <Field key={w.name} id={`f-${w.name}`} label={`Instead of “${w.label}”`} optional error={form.error(w.name)} hint={form.values[w.name].trim() ? `${w.hint} Several: ${plural(form.values[w.name].trim())}.` : w.hint}>
-            <input {...form.field(w.name)} autoComplete="off" maxLength={L.word + 5} placeholder={w.placeholder} readOnly={readOnly} />
+            <input {...form.field(w.name)} autoComplete="off" maxLength={L.word + 5} placeholder={w.placeholder} disabled={readOnly} />
           </Field>
         ))}
         <p className="words-example" role="status">
@@ -377,14 +379,15 @@ function ContactForm({settings, readOnly}: {settings: Settings; readOnly: boolea
     },
   });
   const changed = form.values.contactEmail.trim() !== (settings.contactEmail ?? '') || form.values.contactPhone.trim() !== (settings.contactPhone ?? '');
+  useLeaveCheck(changed);
   return (
     <Card title="How clients reach you" description="Shown on your booking pages and in booking emails. When a client replies to one, it goes to this email address." footer={saveFoot('contact-form', {changed, pending: save.isPending, readOnly})}>
       <form id="contact-form" className="form-stack" onSubmit={form.submit(v => save.mutate({contactEmail: v.contactEmail.trim() || null, contactPhone: v.contactPhone.trim() || null}))} noValidate>
         <Field id="f-contactEmail" label="Contact email" optional error={form.error('contactEmail')}>
-          <input {...form.field('contactEmail')} type="email" autoComplete="off" maxLength={L.email} readOnly={readOnly} placeholder="hello@example.com" />
+          <input {...form.field('contactEmail')} type="email" autoComplete="off" maxLength={L.email} disabled={readOnly} placeholder="hello@example.com" />
         </Field>
         <Field id="f-contactPhone" label="Contact phone" optional error={form.error('contactPhone')} hint="With its country code, like +44 20 7946 0000.">
-          <input {...form.field('contactPhone')} type="tel" autoComplete="off" maxLength={32} readOnly={readOnly} />
+          <input {...form.field('contactPhone')} type="tel" autoComplete="off" maxLength={32} disabled={readOnly} />
         </Field>
         {save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length) && <ErrorNote error={save.error} title="Not saved" />}
       </form>

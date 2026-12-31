@@ -38,7 +38,7 @@ const saidColumns: Column<RatingSaid>[] = [
   {key: 'stars', header: 'Rating', width: 'shrink', cell: r => starsText(r.stars)},
   {key: 'client', header: 'Client', width: 'shrink', cell: r => r.client || <Blank label="No name" />},
   {key: 'service', header: 'Appointment', width: 'shrink', cell: r => r.service},
-  {key: 'visit', header: 'Visit', width: 'shrink', cell: r => formatDay(r.startsAt)},
+  {key: 'visit', header: 'Date', width: 'shrink', cell: r => formatDay(r.startsAt)},
 ];
 
 /** Analytics, "Ratings": for the screen's days and filters. Not there while ratings are off and nobody rated in these days. */
@@ -48,14 +48,14 @@ export function RatingsCard({filter, filtered}: {filter: AnalyticsFilter; filter
   const data = query.data;
   if (!settings.data?.settings.ratingsEnabled && !data?.count) return null;
   return (
-    <Card title="Ratings" description="What clients gave the visits in these days, 1 to 5. Only your team sees what they wrote.">
+    <Card title="Ratings" description="What clients gave the appointments in these days, 1 to 5. Only your team sees what they wrote.">
       {query.error && !data ? (
         <ErrorNote error={query.error} />
       ) : !data ? (
         <LoadingBlock rows={2} />
       ) : !data.count ? (
         <EmptyState icon="star" title="No ratings in these days">
-          {filtered ? 'Nothing matches the filters in these days. Clear them or choose other days.' : 'Clients are asked by email after their visit.'}
+          {filtered ? 'Nothing matches the filters in these days. Clear them or choose other days.' : 'Clients are asked by email after their appointment.'}
         </EmptyState>
       ) : (
         <div className="form-stack">
@@ -70,7 +70,7 @@ export function RatingsCard({filter, filtered}: {filter: AnalyticsFilter; filter
             {/* One host's line would only say the average again. */}
             {data.hosts.length > 1 && <DataTable caption="Ratings by host" columns={columns('Host', 'Deleted user')} rows={data.hosts} rowKey={r => r.id} />}
           </div>}
-          {data.said.length > 0 && <DataTable caption="The newest visits a client wrote about" columns={saidColumns} rows={data.said} rowKey={r => r.id} />}
+          {data.said.length > 0 && <DataTable caption="The newest appointments a client wrote about" columns={saidColumns} rows={data.said} rowKey={r => r.id} />}
         </div>
       )}
     </Card>
@@ -86,18 +86,18 @@ export function RatingSettings({settings, readOnly}: {settings: BookingSettings;
     onSuccess: (data, body) => {
       queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
       void queryClient.invalidateQueries({queryKey: ['automations']});
-      if (body.ratingsEnabled !== undefined) toast.success(body.ratingsEnabled ? 'Clients will be asked after their visit.' : 'Clients are not asked any more.');
+      if (body.ratingsEnabled !== undefined) toast.success(body.ratingsEnabled ? 'Clients will be asked after their appointment.' : 'Clients are not asked any more.');
       else toast.success(body.ratingsPublic ? 'Your booking pages show the average.' : 'Your booking pages no longer show it.');
     },
   });
   const now = {...settings, ...(save.isPending ? save.variables : {})};
   return (
-    <Card title="Ratings" description="Ask clients how their visit was. You see it on the booking and in Analytics.">
+    <Card title="Ratings" description="Ask clients how their appointment was. You see it on the booking and in Analytics.">
       <div className="bs-rows">
         <div className="bs-row">
           <Switch
-            label="Ask clients to rate their visit"
-            description="One email after the visit, for bookings made or changed from now on: 1 to 5 stars, and a comment if they like."
+            label="Ask clients to rate their appointment"
+            description="One email after the appointment, for bookings made or changed from now on: 1 to 5 stars, and a comment if they like."
             checked={Boolean(now.ratingsEnabled)}
             pending={save.isPending && save.variables.ratingsEnabled !== undefined}
             disabled={readOnly || save.isPending}
@@ -109,7 +109,7 @@ export function RatingSettings({settings, readOnly}: {settings: BookingSettings;
             <div className="bs-row">
               <Switch
                 label="Show the average on the booking page"
-                description={`Each service’s own, once ${L.publicFrom} different clients rated it. What they write is never shown.`}
+                description={`Each appointment’s own, once ${L.publicFrom} different clients rated it. What they write is never shown.`}
                 checked={Boolean(now.ratingsPublic)}
                 pending={save.isPending && save.variables.ratingsPublic !== undefined}
                 disabled={readOnly || save.isPending}

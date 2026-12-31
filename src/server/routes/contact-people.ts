@@ -220,6 +220,8 @@ export const contactPeopleRoutes = new Hono()
     const [found, defs] = await Promise.all([personOf(c, db, PERMISSIONS.BOOKING_MANAGE), values.length ? loadFields(db) : []]);
     if (!found) return noContact(c);
     const fields: Fields = {};
+    // Never booked, so there is no other name to show.
+    if (p.firstName === null && found.person.handle.kind === 'c') fields.firstName = 'Enter their first name.';
     const set: {id: number; value: string}[] = [];
     for (const {id, raw} of values) {
       const def = defs.find(f => f.id === id);

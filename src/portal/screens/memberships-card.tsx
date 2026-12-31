@@ -18,7 +18,7 @@ export function MembershipsCard() {
       title="Memberships"
       description={
         <>
-          Monthly and yearly prices. Choose one on an appointment, under “Who can book”, and send clients the link to join. Used in a package, one also gives slots every month. To add one: in EzyStudio, open Payments, Products, Add product, and choose Monthly or Yearly.
+          Monthly and yearly prices. Choose one on an appointment, under “Who can book”, and send clients the link to join. Used in a package, one also gives slots every month. To add one, open the dashboard where you manage this site: Payments, then Products, then Add product, and choose Monthly or Yearly.
           {data?.ownProvider && ' Memberships are always paid with the built-in payments, not through your own payment account.'}
         </>
       }
@@ -34,7 +34,12 @@ export function MembershipsCard() {
             caption="Memberships"
             columns={[
               {key: 'name', header: 'Name', cell: p => p.name},
-              {key: 'price', header: 'Price', width: 'shrink', cell: p => <span className="num">{planPrice(p, formatMoney(p.amountCents, p.currency))}</span>},
+              {key: 'price', header: 'Price', width: 'shrink', cell: p => (
+                <>
+                  <span className="num">{planPrice(p, formatMoney(p.amountCents, p.currency))}</span>
+                  {p.trialDays && <span className="cell-sub">{p.trialDays}-day free trial</span>}
+                </>
+              )},
               {
                 key: 'actions',
                 header: '',
@@ -51,7 +56,7 @@ export function MembershipsCard() {
           />
         ) : (
           <EmptyState icon="credit-card" title="No memberships yet">
-            One you add in EzyStudio shows here in about a minute.
+            One you add shows here in about a minute.
           </EmptyState>
         )}
     </Card>

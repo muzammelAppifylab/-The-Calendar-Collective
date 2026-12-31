@@ -3,7 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, emails, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** Clients matched to hosts by what they speak or know (src/server/match.ts), against a real Postgres: every way to a booking. */
 
@@ -40,6 +40,7 @@ describe.skipIf(!DATABASE_URL)('hosts matched by skill or language (integration,
     await giveRole('lena@example.test', 'host', ['site:appointment:manage_own', 'site:booking:read_own', 'site:booking:manage_own', 'site:host_profile:manage_own']);
     await db.user.createMany({data: ['sara', 'bob'].map(n => ({email: `${n}@example.test`, passwordHash: 'x', name: n}))});
     id = {lena: await userId('lena@example.test'), sara: await userId('sara@example.test'), bob: await userId('bob@example.test')};
+    await letHost(id.sara, id.bob);
     service = await makeService();
     question = (await db.inviteeQuestion.findFirstOrThrow({where: {appointmentId: service, label: 'Language'}, select: {id: true}})).id;
     tags = {French: await tag('French', [id.sara]), Greek: await tag('Greek', [])};
@@ -232,8 +233,126 @@ describe.skipIf(!DATABASE_URL)('hosts matched by skill or language (integration,
     expect(await db.hostTag.count({where: {kind: 'LANGUAGE'}})).toBe(2);
     expect((await admin.get(`/site-api/host-tags/match/${service}`)).json).toMatchObject({match: {kind: 'LANGUAGE'}});
     expect((await admin.request('DELETE', `/site-api/host-tags/${tags.French}`)).status).toBe(200);
-    expect((await book('French', {email: 'after@example.test'})).status).toBe(201);
+    // Its answer is gone from the question too.
+    expect((await book('French', {email: 'after@example.test'})).status).toBe(422);
+    expect((await book('Greek', {email: 'after@example.test'})).status).toBe(201);
     expect(await db.auditEvent.count({where: {action: {in: ['host_tag_created', 'host_tag_changed', 'host_tag_deleted', 'appointment_match_changed']}}})).toBeGreaterThanOrEqual(6);
+  });
+
+  it('a skill renamed or deleted: the questions services match by follow, and the last one ends the matching', async () => {
+    const bare = await makeService({title: 'Bare call', questions: [{label: 'Company', kind: 'text', required: false}]});
+    expect((await admin.post(`/site-api/host-tags/match/${bare}/ask`, {kind: 'Language'})).status).toBe(200);
+    const asked = (await db.appointment.findUniqueOrThrow({where: {id: bare}, select: {matchQuestionId: true}})).matchQuestionId!;
+    // A follow-on of each answer, one text of a choice in another language, and a question after them.
+    await db.inviteeQuestion.update({where: {id: asked}, data: {texts: {'=French': {es: 'Francés'}}}});
+    await db.inviteeQuestion.createMany({
+      data: [
+        {appointmentId: bare, label: 'Which dialect?', position: 2, showIfPosition: 1, showIfAnswer: 'French'},
+        {appointmentId: bare, label: 'Athens?', position: 3, showIfPosition: 1, showIfAnswer: 'Greek'},
+        {appointmentId: bare, label: 'Anything else?', position: 4},
+      ],
+    });
+    expect((await match()).status).toBe(200);
+    // One nobody matches by keeps its answers.
+    const other = await makeService({title: 'Other call'});
+    const questions = (of: number) => db.inviteeQuestion.findMany({where: {appointmentId: of}, orderBy: {position: 'asc'}, select: {label: true, position: true, choices: true, showIfPosition: true, showIfAnswer: true}});
+    const shown = async () => ((await visitor().get('/site-api/appointments/bare-call')).json.appointment as {questions: {label: string; options: string[]}[]; match?: unknown});
+    expect((await shown()).questions[1]!.options).toEqual(['French', 'Greek', 'No preference']);
+
+    expect((await admin.request('PUT', `/site-api/host-tags/${tags.French}`, {kind: 'Language', name: 'Français', people: [id.sara]})).status).toBe(200);
+    expect((await shown()).questions[1]!.options).toEqual(['Français', 'Greek', 'No preference']);
+    expect(await questions(bare)).toMatchObject([{}, {}, {label: 'Which dialect?', showIfAnswer: 'Français'}, {showIfAnswer: 'Greek'}, {}]);
+    expect((await db.inviteeQuestion.findUniqueOrThrow({where: {id: asked}, select: {texts: true}})).texts).toEqual({'=Français': {es: 'Francés'}});
+
+    expect((await admin.request('DELETE', `/site-api/host-tags/${tags.French}`)).status).toBe(200);
+    expect(await shown()).toMatchObject({match: {questionId: asked}, questions: [{}, {options: ['Greek', 'No preference']}, {}, {}]});
+    expect(await questions(bare)).toMatchObject([{label: 'Company'}, {position: 1}, {label: 'Athens?', position: 2, showIfPosition: 1, showIfAnswer: 'Greek'}, {label: 'Anything else?', position: 3}]);
+    expect((await questions(service))[1]!.choices).toEqual(['Greek', 'I don’t mind']);
+
+    // Its kind renamed, as the only one left: still matched by.
+    expect((await admin.request('PUT', `/site-api/host-tags/${tags.Greek}`, {kind: 'Tongue', name: 'Greek', people: []})).status).toBe(200);
+    expect((await admin.get(`/site-api/host-tags/match/${bare}`)).json).toMatchObject({match: {kind: 'Tongue'}});
+
+    expect((await admin.request('DELETE', `/site-api/host-tags/${tags.Greek}`)).status).toBe(200);
+    expect(await shown()).not.toHaveProperty('match');
+    expect(await questions(bare)).toMatchObject([{label: 'Company', position: 0}, {label: 'Anything else?', position: 1}]);
+    expect(await db.appointment.findMany({where: {id: {in: [bare, service]}}, select: {matchQuestionId: true, matchKind: true}})).toEqual([1, 2].map(() => ({matchQuestionId: null, matchKind: ''})));
+    expect((await questions(other))[1]!.choices).toEqual(['French', 'Greek', 'I don’t mind']);
+  });
+
+  it('a service form opened before a skill was renamed doesn’t write the old name back', async () => {
+    expect((await match()).status).toBe(200);
+    const seen = async () => (await db.appointment.findUniqueOrThrow({where: {id: service}, select: {updatedAt: true}})).updatedAt.toISOString();
+    const save = (at: string) => admin.request('PATCH', `/site-api/appointments/manage/${service}`, {seen: at, questions: [{id: question, label: 'Language', kind: 'select', required: true, options: ['French', 'Greek']}]});
+    const opened = await seen();
+    // Who has it is nothing the form shows.
+    expect((await admin.request('PUT', `/site-api/host-tags/${tags.French}`, {kind: 'Language', name: 'French', people: [id.bob]})).status).toBe(200);
+    expect(await seen()).toBe(opened);
+    expect((await admin.request('PUT', `/site-api/host-tags/${tags.French}`, {kind: 'Language', name: 'Français', people: [id.bob]})).status).toBe(200);
+    expect(await save(opened)).toMatchObject({status: 409, json: {error: 'changed'}});
+    const again = await seen();
+    expect((await admin.request('DELETE', `/site-api/host-tags/${tags.Greek}`)).status).toBe(200);
+    expect(await save(again)).toMatchObject({status: 409, json: {error: 'changed'}});
+    expect((await db.inviteeQuestion.findUniqueOrThrow({where: {id: question}, select: {choices: true}})).choices).toEqual(['Français', 'I don’t mind']);
+  });
+
+  it('automations that look at the answer: they follow a new name, and none goes to everybody once it is gone', async () => {
+    expect((await match()).status).toBe(200);
+    const follow = (await db.inviteeQuestion.create({data: {appointmentId: service, label: 'Which dialect?', kind: 'text', position: 2, showIfPosition: 1, showIfAnswer: 'French'}, select: {id: true}})).id;
+    const rule = async (condition: Record<string, unknown>, on: number | null = service) =>
+      (await db.notificationRule.create({data: {appointmentId: on, trigger: 'before_start', offsetMin: 60, recipient: 'guest', subject: 'Hi', body: 'Hi', conditions: [{kind: 'answer', questionId: question, is: true, value: 'French', ...condition}] as never}, select: {id: true}})).id;
+    const [only, others, greek, dialect] = [await rule({}), await rule({is: false, value: 'french'}), await rule({is: false, value: 'Greek'}), await rule({questionId: follow, is: false, value: 'Quebec'})];
+    const rules = async () => Object.fromEntries((await db.notificationRule.findMany({select: {id: true, active: true, conditions: true}})).map(r => [r.id, {active: r.active, ...(r.conditions as object[])[0]}]));
+    expect((await book('Greek', {email: 'waits@example.test'})).status).toBe(201);
+    const pending = (id: number) => db.bookingNotice.count({where: {ruleId: id, status: 'pending'}});
+    expect(await pending(others)).toBe(1);
+
+    const rename = (name: string) => admin.request('PUT', `/site-api/host-tags/${tags.French}`, {kind: 'Language', name, people: [id.sara]});
+    expect((await rename('FRENCH')).status).toBe(200);
+    expect((await rename('Français')).json).not.toHaveProperty('automationsOff');
+    expect(await rules()).toMatchObject({
+      [only]: {active: true, is: true, value: 'Français', was: ['FRENCH']},
+      [others]: {active: true, is: false, value: 'Français', was: ['FRENCH']},
+      [greek]: {active: true, value: 'Greek'},
+      [dialect]: {active: true, value: 'Quebec'},
+    });
+
+    expect((await admin.get(`/site-api/host-tags/${tags.French}/uses`)).json).toEqual({services: 1, automations: 3, off: 2});
+    // Reading it changed nothing.
+    expect((await rules())[others]).toMatchObject({active: true});
+    expect((await admin.get('/site-api/host-tags/999999/uses')).status).toBe(404);
+    expect((await admin.request('DELETE', `/site-api/host-tags/${tags.French}`)).status).toBe(200);
+    expect(await rules()).toMatchObject({[only]: {active: true}, [others]: {active: false}, [greek]: {active: true}, [dialect]: {active: false}});
+    expect([await pending(others), await pending(greek)]).toEqual([0, 1]);
+    // The question itself goes with its last answer but one.
+    expect((await admin.request('PUT', `/site-api/host-tags/${tags.Greek}`, {kind: 'Region', name: 'Greek', people: []})).status).toBe(200);
+    expect((await rules())[greek]).toMatchObject({active: true});
+    expect((await admin.request('DELETE', `/site-api/host-tags/${tags.Greek}`)).status).toBe(200);
+    expect((await rules())[greek]).toMatchObject({active: false});
+  });
+
+  it('a change that reaches services needs whoever edits every appointment; any other doesn’t', async () => {
+    const pia = await signedIn(app, 'pia@example.test', undefined, '203.0.113.9');
+    await giveRole('pia@example.test', 'pages', ['site:host_profile:manage', 'site:appointment:manage_own']);
+    const put = (name: string, people: number[] = [id.sara], kind = 'Language') => pia.request('PUT', `/site-api/host-tags/${tags.French}`, {kind, name, people});
+    // No service matches by it yet.
+    expect((await put('Francais')).status).toBe(200);
+    expect((await put('French')).status).toBe(200);
+    expect((await match()).status).toBe(200);
+    const state = async () => [
+      await db.hostTag.findMany({orderBy: {id: 'asc'}, select: {kind: true, name: true}}),
+      await db.inviteeQuestion.findUniqueOrThrow({where: {id: question}, select: {choices: true}}),
+      await db.appointment.findUniqueOrThrow({where: {id: service}, select: {matchKind: true, matchQuestionId: true}}),
+    ];
+    const before = await state();
+    for (const refused of [await put('Français'), await put('French', [id.sara], 'LANGUAGE'), await put('French', [id.sara], 'Skill'), await pia.request('DELETE', `/site-api/host-tags/${tags.French}`)]) {
+      expect(refused).toMatchObject({status: 403, json: {error: 'forbidden', message: expect.stringContaining('Manage appointments')}});
+    }
+    expect(await state()).toEqual(before);
+    // Who has it is still theirs to say, and a tag that isn't among the answers.
+    expect((await put('French', [id.bob])).status).toBe(200);
+    const spare = await tag('Dutch', []);
+    expect((await pia.request('DELETE', `/site-api/host-tags/${spare}`)).status).toBe(200);
   });
 
   it('a repeat: every visit with a host who has it, and its dates say so before', async () => {

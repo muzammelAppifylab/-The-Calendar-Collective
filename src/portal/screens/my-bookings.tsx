@@ -1,14 +1,16 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
-import {BOOKING_LIMITS as L, type LocationKind, type MyBooking} from '../../lib/booking';
+import {BOOKING_LIMITS as L, JOIN_MINUTES, joinOpen, type LocationKind, type MyBooking} from '../../lib/booking';
 import {calendarLinks} from '../../lib/booking-calendar';
+import {openCheckout} from '../../lib/checkout-session';
 import {mapsLink} from '../../lib/map-pin';
 import type {MyPackage} from '../../lib/sales';
 import WatchRecording from '../../components/booking/WatchRecording';
+import {siteFetch} from '../../platform/browser';
 import {bookingApi} from '../booking-api';
-import {BookingStatusBadge, formatDay, formatWhen} from '../booking-shared';
+import {BookingStatusBadge, formatDay, formatMoney, formatWhen} from '../booking-shared';
 import {startOfDay} from '../calendar-dates';
 import {browserTimeZone, myBookingsQuery, myPackagesQuery} from '../queries';
 import {Badge, Button, buttonClass, Card, Drawer, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, LoadMore, Menu, type MenuItem, Notice, PageHeader, SegmentedControl, Tabs, Toolbar, useConfirm, useToast} from '../ui';
@@ -16,6 +18,7 @@ import {MyGuests} from './booking-guests';
 import {MoveMyBooking} from './move-my-booking';
 import {MyBookingsCalendar, whenOf} from './my-bookings-calendar';
 import {MembershipNotice, slotsLeft} from './my-membership';
+import {MyTickets} from './my-tickets';
 
 /** Where, in the booker's words (the dashboard's LOCATION_LABELS are the host's: "you call the guest"). */
 const WHERE: Record<LocationKind, string> = {
@@ -52,6 +55,16 @@ const whereOf = (b: MyBooking) => {
 /** Online, confirmed and not over: there is something to join. */
 const joinable = (b: MyBooking) => b.status === 'CONFIRMED' && (b.platformMeeting || (b.location.kind === 'LINK' && Boolean(b.location.value))) && new Date(b.endsAt).getTime() > Date.now();
 
+/** The time now, once a minute: Join appears by itself. */
+function useNow() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
 /** Still open for changes: a confirmed one until the service's cutoff (the server says), an unpaid one until its start. */
 const cancellable = (b: MyBooking) => b.canCancel || (b.status === 'PENDING_PAYMENT' && new Date(b.startsAt).getTime() > Date.now());
 /** Confirmed, still ahead, and too late to change here. */
@@ -60,11 +73,30 @@ const closed = (b: MyBooking) => b.status === 'CONFIRMED' && !b.canCancel && !b.
 /** Over or cancelled: nothing is left to change, but it can be booked again. */
 const finished = (b: MyBooking) => b.status === 'CANCELLED' || b.status === 'NO_SHOW' || new Date(b.endsAt).getTime() <= Date.now();
 
+/** "$30.00, paid", and what went back of it. */
+function chargedText({amount, state, back}: NonNullable<MyBooking['charged']>): string {
+  const money = amount && formatMoney(amount.amountMinor, amount.currency);
+  if (state === 'refunded') return money ? `${money}, refunded` : 'Refunded';
+  const paid = money ? `${money}${back || state === 'owed' ? ' paid' : ', paid'}` : 'Paid';
+  const sent = back ? `, ${formatMoney(back.amountMinor, back.currency)} sent back` : '';
+  return `${paid}${sent}${state === 'owed' ? (back ? ', the rest to come' : ', refund to come') : ''}`;
+}
+
+/** Why it isn't on, when nobody cancelled a booking that was. */
+const WHY: Record<NonNullable<MyBooking['why']>, string> = {
+  not_paid: 'Not paid for, so it wasn’t booked',
+  payment_failed: 'The payment didn’t go through, so it wasn’t booked',
+  taken: 'Somebody else booked this time while you paid',
+  declined: 'The host couldn’t take it',
+  not_answered: 'The host didn’t answer in time',
+  withdrawn: 'You took your request back',
+};
+
 /** What it costs them, when there is something to say. */
-const costOf = (b: MyBooking) => (b.status === 'CANCELLED' ? null : b.fromMembership ? 'Included in your membership' : b.fromPackage ? 'Booked with 1 slot' : b.toPay ? `${b.toPay} to pay at the location` : null);
+const costOf = (b: MyBooking) => (b.charged ? chargedText(b.charged) : b.status === 'CANCELLED' ? null : b.fromMembership ? 'Included in your membership' : b.fromPackage ? 'Booked with 1 slot' : b.toPay ? `${b.toPay} to pay at the location` : null);
 
 /** What cancelling gives back. A slot of a month that is over can't be used again. */
-const givenBack = (b: MyBooking) => (b.fromMembership ? ' If it used a slot, that goes back to your membership, unless its month is over.' : b.fromPackage ? ' The slot goes back to your package, unless its month is over.' : b.paid ? ' Your payment will be refunded.' : '');
+const givenBack = (b: MyBooking) => (b.fromMembership ? ' If it used a slot, that goes back to your membership, unless its month is over.' : b.fromPackage ? ' The slot goes back to your package if you can still use it.' : b.paid ? ' Your payment will be refunded.' : '');
 
 /** Into their own calendar: a page of Google's or Outlook's, or a file for any other. */
 function calendarItems(b: MyBooking): MenuItem[] {
@@ -130,13 +162,52 @@ export function MyBookings() {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
+  const now = useNow();
   const cancel = useMutation({
-    mutationFn: ({id, reason}: {id: number; reason: string}) => bookingApi.cancelMyBooking(id, reason),
-    onSuccess: () => queryClient.invalidateQueries({queryKey: ['my-bookings']}),
+    mutationFn: ({id, reason, unpaidOnly}: {id: number; reason: string; unpaidOnly?: boolean}) => bookingApi.cancelMyBooking(id, reason, unpaidOnly),
+    onSuccess: () => {
+      // A slot may have come back.
+      void queryClient.invalidateQueries({queryKey: ['my-packages']});
+      void queryClient.invalidateQueries({queryKey: ['my-memberships']});
+      return queryClient.invalidateQueries({queryKey: ['my-bookings']});
+    },
   });
 
   // The meeting's link is made for them when they press Join, and never kept.
   const join = useMutation({mutationFn: (id: number) => bookingApi.joinMyBooking(id), onSuccess: answer => window.location.assign(answer.url)});
+
+  // The payment they left, at the owner's own provider: the same one opens again, and only the server says it is paid.
+  const stopWaiting = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopWaiting.current?.(), []);
+  const pay = useMutation({
+    mutationFn: async (id: number) => {
+      const {paid, checkout} = await bookingApi.payMyBooking(id);
+      if (paid || !checkout) return null;
+      stopWaiting.current?.();
+      stopWaiting.current = null;
+      const opened = await openCheckout(checkout, {
+        onWindow: (_window, stop) => (stopWaiting.current = stop),
+        getStatus: async () => {
+          const res = await siteFetch(`/site-api/provider-checkout/${checkout.ref}/status`);
+          return res.ok ? ((await res.json()) as {status: string}).status : null;
+        },
+        onPaid: () => window.location.assign(`/thanks-provider/?ref=${checkout.ref}`),
+        onDismiss: reason => {
+          toast.info(reason === 'failed' ? 'The payment didn’t go through, so the time was released. Book again to try once more.' : 'Not paid yet. Press “Finish paying” to open the payment again.');
+          void queryClient.invalidateQueries({queryKey: ['my-bookings']});
+        },
+      });
+      if (opened === 'element') throw new Error('This payment can’t be opened here. Let the booking go and book it again.');
+      return opened;
+    },
+    onSuccess: opened => {
+      if (opened === 'window') toast.info('Finish paying in the payment window.');
+      if (opened) return;
+      toast.success('It is paid already.');
+      void queryClient.invalidateQueries({queryKey: ['my-bookings']});
+    },
+    onError: () => void queryClient.invalidateQueries({queryKey: ['my-bookings']}),
+  });
 
   // The calendar's day, kept while the list is open.
   const [chosen, setChosen] = useState(() => startOfDay(new Date()));
@@ -152,7 +223,8 @@ export function MyBookings() {
         body: `${formatWhen(b.startsAt)}. It isn’t paid for yet. The time opens up for others.`,
         confirmLabel: 'Let it go',
         pendingLabel: 'Letting go…',
-        action: () => cancel.mutateAsync({id: b.id, reason: ''}),
+        // Paid meanwhile, in another tab: it stays, and they read so.
+        action: () => cancel.mutateAsync({id: b.id, reason: '', unpaidOnly: true}),
       }).then(ok => ok && toast.success(`${b.appointment.title} is let go.`));
       return;
     }
@@ -162,7 +234,7 @@ export function MyBookings() {
         body: `${formatWhen(b.startsAt)}. ${b.payUntil ? 'The host is told, and the time opens up for others.' : 'The host is told, and doesn’t have to answer any more.'}${givenBack(b)}`,
         confirmLabel: 'Take it back',
         pendingLabel: 'Taking it back…',
-        action: () => cancel.mutateAsync({id: b.id, reason: ''}),
+        action: () => cancel.mutateAsync({id: b.id, reason: '', unpaidOnly: Boolean(b.payUntil)}),
       }).then(ok => ok && toast.success(`Your request for ${b.appointment.title} is taken back.`));
       return;
     }
@@ -226,10 +298,26 @@ export function MyBookings() {
   const nextStep = (b: MyBooking) => (
     <>
       {closed(b) && <span className="muted">{b.canChange || !(b.allowCancel || b.allowMove) ? 'Contact the host to change it' : 'Too late to change online'}</span>}
-      {b.status === 'PENDING_PAYMENT' && !b.payUntil && (
+      {b.why && <span className="muted">{WHY[b.why]}</span>}
+      {b.finish && Date.parse(b.finish.until) > now ? (
+        <>
+          <span className="muted">{`Not paid. Kept for you until ${formatWhen(b.finish.until)}${b.finish.path || b.finish.again ? '' : '. To pay, let it go and book it again'}`}</span>
+          {b.finish.path && (
+            <a className={buttonClass({size: 'sm'})} href={b.finish.path} aria-label={`Finish paying for ${b.appointment.title}`}>
+              Finish paying
+            </a>
+          )}
+          {b.finish.again && (
+            <Button size="sm" onClick={() => pay.mutate(b.id)} disabled={pay.isPending} pending={pay.isPending && pay.variables === b.id} pendingLabel="Opening…" aria-label={`Finish paying for ${b.appointment.title}`}>
+              Finish paying
+            </Button>
+          )}
+        </>
+      ) : b.status === 'PENDING_PAYMENT' && !b.payUntil && (
         <span className="muted">Not paid. {b.appointment.bookAgain ? <a href={`/book/${encodeURIComponent(b.appointment.slug)}/`}>Book again to finish</a> : 'Book again to finish'}</span>
       )}
-      {joinable(b) && (
+      {joinable(b) && !joinOpen(b, now) && <span className="muted">{`Join opens ${JOIN_MINUTES} minutes before`}</span>}
+      {joinable(b) && joinOpen(b, now) && (
         <Button size="sm" icon="video" onClick={() => join.mutate(b.id)} pending={join.isPending && join.variables === b.id} pendingLabel="Opening…" aria-label={`Join ${b.appointment.title}`}>
           Join
         </Button>
@@ -313,7 +401,7 @@ export function MyBookings() {
       <MyPackages />
       <MembershipNotice />
       {calendar ? (
-        <MyBookingsCalendar chosen={chosen} setChosen={setChosen} row={row} actions={b => <>{nextStep(b)}{buttonsOf(b)}</>} whereOf={whereOf} costOf={costOf} joinError={join.error} layouts={layouts} />
+        <MyBookingsCalendar chosen={chosen} setChosen={setChosen} row={row} actions={b => <>{nextStep(b)}{buttonsOf(b)}</>} whereOf={whereOf} costOf={costOf} joinError={join.error ?? pay.error} layouts={layouts} />
       ) : (
       <Tabs
         label="Your bookings"
@@ -328,6 +416,7 @@ export function MyBookings() {
         <span className="cal-hint">{zone}</span>
       </Toolbar>
       {join.error && <ErrorNote error={join.error} />}
+      {pay.error && <ErrorNote error={pay.error} />}
       {list.error && !rows ? (
         <ErrorNote error={list.error} />
       ) : !rows ? (
@@ -335,7 +424,7 @@ export function MyBookings() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon="calendar"
-          title={tab === 'upcoming' ? 'Nothing coming up' : 'No past bookings'}>
+          title={tab === 'upcoming' ? 'No bookings coming up' : 'No past bookings'}>
           {tab === 'upcoming' ? 'Times you book show here.' : 'Bookings that are over or cancelled show here.'}
         </EmptyState>
       ) : (
@@ -347,9 +436,11 @@ export function MyBookings() {
       )}
       {list.error && rows && <ErrorNote error={list.error} />}
       <LoadMore query={list} />
+      <MyTickets past={tab === 'past'} />
       </div>
       </Tabs>
       )}
+      {calendar && <MyTickets past={false} />}
       <p className="cal-hint">
         {calendar && `${zone}. `}Booked with another email address? <a href="/book/manage/">Find it by email</a>
       </p>

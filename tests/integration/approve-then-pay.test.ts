@@ -218,6 +218,35 @@ describe.skipIf(!DATABASE_URL)('approve first, then the client pays (integration
     expect((await row(id)).status).toBe('CONFIRMED');
   });
 
+  it('the host’s number is told only once it is booked: not in a rule’s email, nor in the calendar file of one never paid for', async () => {
+    const number = '+442079460001';
+    const appointmentId = await make({locations: [{kind: 'PHONE_HOST', value: number}]});
+    expect((await owner.post('/site-api/automations', {appointmentId, trigger: 'requested', offsetMin: 0, recipient: 'guest', subject: 'Got it', body: 'Asked. {{location}}'})).status).toBe(201);
+    const id = await ask();
+    await sweep();
+    const mine = () => emails.filter(e => e.to === 'member@example.test').map(e => e.text ?? '').join('\n');
+    expect(mine()).toContain('Phone: you call the host. You get the number once it is booked.');
+    await approve(id);
+    const file = `/site-api/bookings/by-token/${tokenOf('member@example.test')}/invite.ics`;
+    expect((await member.get(file)).status).toBe(404);
+    await late(id);
+    expect(await row(id)).toMatchObject({cancelReason: 'payment_timeout'});
+    expect((await member.get(file)).status).toBe(404);
+    expect(mine()).not.toContain(number);
+  });
+
+  it('nor in a rule’s email about a declined request', async () => {
+    const number = '+442079460001';
+    const appointmentId = await make({locations: [{kind: 'PHONE_HOST', value: number}]});
+    expect((await owner.post('/site-api/automations', {appointmentId, trigger: 'declined', offsetMin: 0, recipient: 'guest', subject: 'Sorry', body: 'Not this time. {{location}}'})).status).toBe(201);
+    const id = await ask();
+    expect((await owner.post(`/site-api/bookings/admin/${id}/decline`, {})).status).toBe(200);
+    await sweep();
+    const mail = emails.find(e => e.to === 'member@example.test' && e.subject === 'Sorry')!;
+    expect(mail.text).toContain('Phone: you call the host.');
+    expect(mail.text).not.toContain(number);
+  });
+
   it('not paid in time: the time is free, the client is told once, and it can’t be paid any more', async () => {
     await make({}, host);
     const id = await ask();

@@ -3,6 +3,7 @@ import {CONNECT_LIMITS as L, type ConnectMine, type ConnectPage} from '../lib/in
 import type {PrismaClient} from '../platform/db';
 import {publish} from '../platform/realtime';
 import {joinPath, manageLinkToken} from './booking-notices';
+import {CAN_HOST} from './host-people';
 import {pausedSql} from './paused';
 import {refHolds, refId, signedRef} from './signed-ref';
 import {textsOf} from '../lib/own-texts';
@@ -48,7 +49,7 @@ const ANSWERS = (h: Prisma.Sql) => Prisma.sql`a."connect_now" AND a."status" = '
 export async function anybodyThere(db: Pick<PrismaClient, '$queryRaw'>, appointmentId: number): Promise<boolean> {
   const [row] = await db.$queryRaw<{there: boolean}[]>`
     SELECT EXISTS (
-      SELECT 1 FROM "host_presence" p JOIN "users" u ON u."id" = p."host_id" AND u."status" = 'active' JOIN "appointments" a ON a."id" = ${appointmentId}
+      SELECT 1 FROM "host_presence" p JOIN "users" u ON u."id" = p."host_id" AND u."status" = 'active' AND ${CAN_HOST} JOIN "appointments" a ON a."id" = ${appointmentId}
       WHERE p."until" > now() AND p."seen_at" > ${HOST_GONE} AND ${ANSWERS(Prisma.sql`p."host_id"`)}
         AND NOT EXISTS (
           SELECT 1 FROM "booking_hosts" bh WHERE bh."host_id" = p."host_id" AND bh."active" AND (bh."hold_until" IS NULL OR bh."hold_until" > now())

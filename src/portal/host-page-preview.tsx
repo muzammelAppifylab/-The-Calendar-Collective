@@ -50,11 +50,6 @@ export function HostPagePreview({page}: {page: PreviewPage}) {
                       <span className="host-item-title">{s.title}</span>
                     </span>
                     <span className="type-chip">{s.capacity > 1 ? 'Group session' : 'One-to-one'}</span>
-                    {!s.paused && (
-                      <span className="host-item-go">
-                        Book <Icon name="arrow-right" size={14} />
-                      </span>
-                    )}
                   </span>
                   <span className="host-item-facts">
                     <span>
@@ -66,6 +61,11 @@ export function HostPagePreview({page}: {page: PreviewPage}) {
                     {page.showPrice && <span>{s.free ? 'Free' : 'Paid'}</span>}
                     {s.membersOnly && <span className="host-item-flag">Members</span>}
                     {s.paused && <span className="host-item-flag">Not taking bookings right now</span>}
+                    {!s.paused && (
+                      <span className="host-item-go">
+                        Book <Icon name="arrow-right" size={14} />
+                      </span>
+                    )}
                   </span>
                   {page.showDetails && s.description && <span className="host-item-desc">{s.description}</span>}
                 </span>

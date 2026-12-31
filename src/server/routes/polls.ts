@@ -17,6 +17,7 @@ import {can} from '../can';
 import {answerIn, answerWith, localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
+import {CANT_HOST} from '../host-people';
 import {PERMISSIONS} from '../permissions';
 import {bookPoll, findPoll, NO_POLL, planPoll, Stop} from '../poll-booking';
 import {bookedOf, holdName, hostHours, letGo, pollDetail, pollList, pollMessage, pollPage, roomFor, stateOf, voteMessage} from '../polls';
@@ -27,6 +28,7 @@ import {addDays, daysBetween, isCalendarDate, isTimeZone} from '../slots';
 import {childData, parseAppointment, scalarData, scheduleOf, slugify} from './appointments';
 import {loadBookingSettings} from './booking-settings';
 import {holdSeat, idOf, invalid, overLimit, Refused, staffSlots, tooMany} from './bookings';
+import {NINE_TO_FIVE} from './one-off-meetings';
 
 /**
  * Meeting polls (src/server/polls.ts, docs/API.md).
@@ -251,7 +253,7 @@ export const pollRoutes = new Hono()
     if (!key) return c.json(problem('idempotency_key_required', 'Send an Idempotency-Key header (16 to 64 letters, digits, - or _) with each new poll.'), 400);
     const v = bodyOf(await c.req.json().catch(() => null));
     const {input, fields} = parseAppointment(
-      {title: v.title, durationMin: v.durationMin, locations: [v.location], ...(v.hostId === undefined || v.hostId === null ? {} : {hostId: v.hostId}), timezone: v.timezone, weeklyHours: [], status: 'LIVE', visibility: 'UNLISTED'},
+      {title: v.title, durationMin: v.durationMin, locations: [v.location], ...(v.hostId === undefined || v.hostId === null ? {} : {hostId: v.hostId}), timezone: v.timezone, weeklyHours: NINE_TO_FIVE, status: 'LIVE', visibility: 'UNLISTED'},
       false
     );
     if (!fields.location && !fields.locations && !(POLL_PLACES as readonly string[]).includes(input.locations?.[0]?.kind ?? '')) fields.location = 'Choose a place where nobody has to give their number.';
@@ -284,7 +286,7 @@ export const pollRoutes = new Hono()
       db.availabilitySchedule.findFirst({where: {ownerId: hostId, isDefault: true}, select: {id: true}}),
       scheduleOf(db, hostId, null),
     ]);
-    if (!hours) return c.json(invalid({hostId: 'Choose an active user as the host.'}), 422);
+    if (!hours) return c.json(invalid({hostId: `Choose somebody who can host. ${CANT_HOST}`}), 422);
     try {
       const {value, replayed} = await idempotent(
         db,
@@ -424,6 +426,7 @@ export const pollRoutes = new Hono()
       if (row.autoBook && closesAt! >= row.times.at(-1)!.startsAt) return c.json(invalid({closesOn: AUTO_LATE}), 422);
     }
     const again = !closed && row.keepFree && !row.bookingId ? await hostHours(db, row.appointment.hostId!, row.durationMin, row.appointment.timezone) : null;
+    if (!closed && row.keepFree && !row.bookingId && !again) return c.json(problem('not_bookable', `Its times can’t be kept: its host can’t host now. ${CANT_HOST}`), 409);
     const taken: string[] = [];
     const done = await db.$transaction(async tx => {
       const changed = await tx.meetingPoll.updateMany({where: {id: row.id, closedAt: closed ? null : {not: null}}, data: {

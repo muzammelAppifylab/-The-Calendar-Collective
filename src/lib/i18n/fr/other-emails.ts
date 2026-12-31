@@ -54,7 +54,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.late': 'Votre paiement pour {title} est arrivé trop tard : nous n’avons pas pu vous attribuer de billet. Date de l’événement : {when}.',
   'mail.event.moved.subject': 'Nouvelle date ou nouveau lieu : {title}',
   'mail.event.moved': 'L’événement {title} a une nouvelle date ou un nouveau lieu.',
-  'mail.event.good': 'Votre billet reste valable et sa page indique le changement. Si vous ne pouvez plus venir, contactez-nous.',
+  'mail.event.good': 'Votre billet reste valable et sa page indique le changement. Si vous ne pouvez plus venir, utilisez le lien pour le rendre. Si vous l’avez payé, contactez-nous.',
   'mail.event.soon.subject': 'Rappel : {title}',
   'mail.event.soon': 'L’événement {title} approche. Nous avons hâte de vous voir.',
   'mail.event.off.subject': 'Annulé : {title}',

@@ -245,7 +245,7 @@
   }
 }
 
-/* Phones: status, price and actions on top, then the time, then the booking. */
+/* Phones: status and actions on top, then the time, the booking, and how it is paid ("Paid with a slot from a package" is long). */
 @media (max-width: 760px) {
   .screen-bookings .bk-range-field {
     flex: 1 1 9rem;
@@ -256,11 +256,11 @@
   }
 
   .screen-bookings .bk-row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      'status paid actions'
-      'when when when'
-      'main main main';
+      'status actions'
+      'when when'
+      'main main';
     gap: var(--space-2) var(--space-3);
   }
 
@@ -282,8 +282,14 @@
   }
 
   .screen-bookings .bk-paid {
-    grid-area: paid;
-    align-self: center;
+    grid-column: 1 / -1;
+    grid-row: 4;
+    overflow-wrap: anywhere;
+  }
+
+  /* Free: no row for a dash. */
+  .screen-bookings .bk-paid:has(.cell-blank) {
+    display: none;
   }
 
   .screen-bookings .bk-actions {

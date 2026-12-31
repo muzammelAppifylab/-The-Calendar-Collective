@@ -1,5 +1,5 @@
 import {Prisma} from '../generated/prisma/client';
-import {answersIn, answerTag, bringsBack, type Condition, conditionsMet, READY_TEXTS, type Recipient, type Trigger, TRIGGERS, VARIABLES, type VariableName} from '../lib/automations';
+import {answersIn, answerTag, bringsBack, type Condition, conditionsMet, readyTrigger, type Recipient, TEMPLATE_VARIABLES, type Trigger, TRIGGERS, type VariableName} from '../lib/automations';
 import type {BookingSettings} from '../lib/booking';
 import type {ContactAction} from '../lib/contact-actions';
 import {englishOnly, type Lang, offered, SOURCE} from '../lib/i18n/languages';
@@ -11,13 +11,13 @@ import {SiteKeyMissing} from '../platform/api';
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
-import {baseUrl, bookingPath, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink, whenTag} from './booking-notices';
+import {baseUrl, bookingPath, bookLinkHtml, formatWhen, minutesOf, neverBooked, noticeHtml, PLATFORM_MEETING, RETRY, SEE_BOOKING, siteLink, whenTag} from './booking-notices';
 import {cancelledQuietly} from './cancel-quietly';
 import {bookingLanguage, type ClientLanguage, clientLanguage} from './client-language';
 import {loadBookingSettings} from './routes/booking-settings';
 import {saidYes, stopYes} from './consents';
 import {runContactAction} from './contact-actions';
-import {bookingLocationOf, clientLocationSelect, isPlatformMeeting, locationsOf, mapLine, whereLine, withPin} from './locations';
+import {bookingLocationOf, clientLocationSelect, forInvitee, isPlatformMeeting, locationsOf, mapLine, whereLine, withPin} from './locations';
 import {comingPath} from './attending';
 import {ASK, ratePath} from './ratings';
 import {kickEffects} from './effects';
@@ -264,6 +264,7 @@ const noticeSelect = {
     select: {
       id: true,
       status: true,
+      cancelReason: true,
       cancelTellClient: true,
       startsAt: true,
       endsAt: true,
@@ -476,7 +477,9 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reade
   const first = b.firstName || full.split(' ')[0] || '';
   const hosts = hostIdsOf(b).flatMap(id => people.get(id) ?? []);
   // The location the booking chose; the guest never reads their own number in full (`whereLine`).
-  const chosen = bookingLocationOf(b, a);
+  const stored = bookingLocationOf(b, a);
+  // Not booked (yet, or ever): a guest isn't told the host's number, link or hidden address.
+  const chosen = !forHost && neverBooked(b) && stored.kind !== 'PHONE_INVITEE' ? {...stored, value: forInvitee(stored, false, a.hideAddress).value} : stored;
   const where = reader === 'address' && !n.rule.showsContact && chosen.kind === 'PHONE_INVITEE' ? {...chosen, value: null} : chosen;
   const platform = isPlatformMeeting(where) && b.syncs[0]?.status !== 'skipped';
   return {
@@ -531,7 +534,7 @@ const SAID: Record<Trigger, (t: Say) => {subject: string; lines: string[]}> = {
   ended: t => ({subject: t('mail.ready.thanks.subject', {title: TITLE}), lines: [t('mail.ready.thanks', {title: TITLE})]}),
   rescheduled: t => ({subject: t('mail.moved.subject', {title: TITLE}), lines: [t('mail.moved', about), '{{location}}']}),
   cancelled: t => ({subject: t('mail.cancelled.subject', {title: TITLE}), lines: [t('mail.cancelled', about), ...againLines(t)]}),
-  no_show: t => ({subject: t('mail.missed.subject', {title: TITLE}), lines: [t('mail.missed', about), ...againLines(t)]}),
+  no_show: t => ({subject: t('mail.missed.subject', {title: TITLE}), lines: [t('mail.missed', about), t('mail.missed.again'), '{{booking_url}}']}),
   requested: t => ({subject: t('mail.requested.subject', {title: TITLE}), lines: [t('mail.requested')]}),
   approved: t => ({subject: t('mail.confirmed.subject', {title: TITLE}), lines: [t('mail.confirmed'), ...facts(t)]}),
   declined: t => ({subject: t('mail.notBooked.subject', {title: TITLE}), lines: [t('mail.declined', about), ...againLines(t)]}),
@@ -554,7 +557,7 @@ export function ruleText(
   const subject = ownText(rule.texts, 'subject', lang);
   const body = ownText(rule.texts, 'body', lang);
   // Which of ours each is, untouched.
-  const of = (field: 'subject' | 'body') => TRIGGERS.find(trigger => READY_TEXTS.guest[trigger][field] === rule[field]);
+  const of = (field: 'subject' | 'body') => readyTrigger(field, rule[field]);
   const ourBody = rule.askRating ? rule.body === ASK.body : of('body') !== undefined;
   // Ours, unless it is said in another language, is in English.
   if (lang === SOURCE) return {subject: subject || rule.subject, body: body || rule.body, written: body || ourBody ? SOURCE : typedIn};
@@ -568,9 +571,6 @@ export function ruleText(
     : {subject: ourSubject ? SAID[ourSubject](t).subject : null, body: bodyOf ? `${hi}\n\n${SAID[bodyOf](t).lines.join('\n')}` : null};
   return {subject: subject || (said.subject ?? rule.subject), written: body || ourBody ? lang : typedIn, body: body || (said.body ?? rule.body)};
 }
-
-/** The template every automation email declares: every variable (an empty one is left out of what is sent). */
-const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
 
 /**
  * One automation email: the rule's subject and body as a TEMPLATE (the html made from the rule's own
@@ -591,7 +591,7 @@ async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], va
   const variables = {...values, ...answers, ...(mapped ? {location_map: map!} : {})};
   const declared = [...TEMPLATE_VARIABLES, ...Object.keys(answers).map(name => ({name})), ...(mapped ? [{name: 'location_map'}] : [])];
   const replyTo = n.booking.appointment.replyTo ?? siteReply;
-  // A client's button: "Yes, I'm coming" on a reminder that asks (until they said so), "Rate your visit" after one. The link is
+  // A client's button: "Yes, I'm coming" on a reminder that asks (until they said so), "Rate your appointment" after one. The link is
   // each booking's own: a value.
   const coming = toClient && n.rule.askAttending && n.rule.trigger === 'before_start' && !n.booking.attendingAt ? await comingPath(n.booking.id, n.booking.startsAt) : null;
   const rate = toClient && n.rule.askRating ? await ratePath(n.booking.id) : null;
@@ -613,7 +613,7 @@ async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], va
       ...(marketing ? {stream: 'marketing' as const} : {}),
       subject,
       text,
-      html: noticeHtml(body, [], link, ask?.label, written, language.lang),
+      html: bookLinkHtml(noticeHtml(body, [], link, ask?.label ?? SEE_BOOKING, written, language.lang), written === language.lang ? language.t : clientLanguage(written, settings).t),
       template: ask
         ? {ref: `${ref}-${ask.name}`, variables: [...declared, {name: `${ask.name}_url`, url: true}]}
         : {ref, variables: declared},

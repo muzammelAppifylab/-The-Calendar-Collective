@@ -118,7 +118,7 @@ export const errors: Same<typeof source> = {
 
   'err.noList': 'Hier is geen wachtlijst.',
   'err.dayPassed': 'Die dag is al voorbij.',
-  'err.timesFree': 'Er is op die dagen al een tijd vrij. Kies die in de agenda.',
+  'err.timesFree': 'Kies een tijd in de agenda, of kies hier alleen dagen die vol zijn. Dagen met vrije tijden: {days}',
   'err.listFull': 'De wachtlijst is vol. Probeer het op een andere dag opnieuw.',
   'err.noCalls': 'Bellen is hier nu niet mogelijk.',
   'err.nobodyFree': 'Er is nu niemand beschikbaar. Kies in plaats daarvan een tijd.',

@@ -1,5 +1,5 @@
 import type {LocationKind} from './booking';
-import {dateTag} from './i18n/dates';
+import {CLOCK, clockTag, dateTag} from './i18n/dates';
 import {SOURCE} from './i18n/languages';
 import type {BrowserSay} from './i18n/translate';
 
@@ -114,18 +114,20 @@ export interface PollDetail extends PollSummary {
 
 /* ------------------------------- in words ------------------------------- */
 
-const format = (options: Intl.DateTimeFormatOptions, timeZone: string, t?: BrowserSay) => {
+const format = (options: Intl.DateTimeFormatOptions, timeZone: string, t?: BrowserSay, tag = dateTag(t)) => {
   try {
-    return new Intl.DateTimeFormat(dateTag(t), {...options, timeZone});
+    return new Intl.DateTimeFormat(tag, {...options, timeZone});
   } catch {
-    return new Intl.DateTimeFormat(dateTag(t), {...options, timeZone: 'UTC'});
+    return new Intl.DateTimeFormat(tag, {...options, timeZone: 'UTC'});
   }
 };
-/** "Monday 5 January at 10:00"; `t`: as the reader's language writes it. */
+/** "10:00 AM": the clock of the emails and the booking pages. */
+const clock = (timeZone: string, t?: BrowserSay) => format(CLOCK, timeZone, t, clockTag(t));
+/** "Monday 5 January at 10:00 AM"; `t`: as the reader's language writes it. */
 export const pollWhen = (at: string, timeZone: string, t?: BrowserSay): string =>
   t && t.lang !== SOURCE
-    ? format({weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'}, timeZone, t).format(new Date(at))
-    : `${format({weekday: 'long', day: 'numeric', month: 'long'}, timeZone).format(new Date(at))} at ${format({hour: '2-digit', minute: '2-digit'}, timeZone).format(new Date(at))}`;
+    ? format({weekday: 'long', day: 'numeric', month: 'long', ...CLOCK}, timeZone, t).format(new Date(at))
+    : `${format({weekday: 'long', day: 'numeric', month: 'long'}, timeZone).format(new Date(at))} at ${clock(timeZone).format(new Date(at))}`;
 
 export interface PollDay {
   date: string;
@@ -135,7 +137,7 @@ export interface PollDay {
 /** The times by day, as they read in one time zone. Pure. */
 export function pollDays(times: readonly PollTimeView[], timeZone: string, say?: BrowserSay): PollDay[] {
   const day = format({weekday: 'long', day: 'numeric', month: 'long'}, timeZone, say);
-  const hour = format({hour: '2-digit', minute: '2-digit'}, timeZone, say);
+  const hour = clock(timeZone, say);
   const days: PollDay[] = [];
   for (const t of times) {
     const date = day.format(new Date(t.startsAt));

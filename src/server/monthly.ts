@@ -84,6 +84,7 @@ export async function sendMonthly(db: PrismaClient): Promise<number> {
         key: `monthly-${person.id}-${from.slice(0, 7)}`,
         text: lines.join('\n'),
         path: `/dashboard/analytics?from=${from}&to=${to}`,
+        button: 'See the numbers',
         template: {ref: 'monthly-summary', variables: service?.created ? {service: service.title ?? 'a deleted service'} : {}},
       });
       sent++;

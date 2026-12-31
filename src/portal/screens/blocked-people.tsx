@@ -65,7 +65,7 @@ export function BlockedPeople({readOnly}: {readOnly: boolean}) {
                 <span className="list-row-text">
                   <span className="list-row-title">{item.value}</span>
                   {!item.value.includes('@') && <span className="list-row-sub">Everyone at this domain</span>}
-                  {item.note && <span className="list-row-sub">{item.note}</span>}
+                  <span className="list-row-sub">{[item.note, `Blocked on ${new Date(item.createdAt).toLocaleDateString(undefined, {dateStyle: 'medium'})}`].filter(Boolean).join(' · ')}</span>
                 </span>
                 {!readOnly && <IconButton icon="x" size="sm" label={`Let ${item.value} book again`} onClick={() => remove.mutate(item)} disabled={remove.isPending} pending={remove.isPending && remove.variables.id === item.id} />}
               </li>

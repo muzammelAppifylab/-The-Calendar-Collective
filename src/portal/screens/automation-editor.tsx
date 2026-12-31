@@ -10,13 +10,14 @@ import {
   type Condition,
   describeConditions,
   describeWhen,
+  isReadyText,
   OFFSET_LABELS,
   OFFSET_UNITS,
   offsetUnit,
   parseConditions,
-  READY_TEXTS,
   readyText,
   type Recipient,
+  standardText,
   templateProblem,
   type Trigger,
   TRIGGER_LABELS,
@@ -36,7 +37,7 @@ import {InsertTag, useInsertTag} from './insert-tag';
 import {AddressPicker} from './notice-addresses';
 import {OtherLanguages} from './other-languages';
 import {PreviewAndTest} from './preview-and-test';
-import {Button, Drawer, ErrorNote, Field, Notice, RadioCards, ReadOnlyBadge, ReadOnlyFields, rules, Select, Switch, useForm, useToast} from '../ui';
+import {Button, Drawer, ErrorNote, Field, Notice, RadioCards, ReadOnlyBadge, ReadOnlyFields, rules, Select, Switch, useConfirm, useForm, useToast} from '../ui';
 
 const RECIPIENT_LABELS: Record<Recipient, string> = {guest: 'The client', host: 'The host (every host of a group meeting)', address: 'A shared address, like the front desk'};
 
@@ -110,6 +111,7 @@ export function RuleDrawer({
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const form = useForm<Values>(EMPTY, RULES);
   const [active, setActive] = useState(true);
   const [ask, setAsk] = useState(false);
@@ -176,7 +178,27 @@ export function RuleDrawer({
     }
     if (next.recipient) form.set('recipient', next.recipient);
   };
-  const isOurs = (key: 'subject' | 'body') => TRIGGERS.some(t => READY_TEXTS.guest[t][key] === v[key]);
+  const isOurs = (key: 'subject' | 'body') => isReadyText(key, v[key]);
+  const standard = editing && standardText({...editing, recipient, subject: v.subject, body: v.body});
+  /** Asks first when words go that Cancel wouldn't bring back in this form: typed since it was saved, or in other languages. */
+  const backToStandard = async () => {
+    if (!editing || !standard) return;
+    const parts = ['subject', 'body'] as const;
+    const translated = parts.some(key => Object.values(texts?.[key] ?? {}).some(Boolean));
+    const typedNow = parts.some(key => v[key].trim() && v[key] !== editing[key] && v[key] !== standard[key]);
+    if (
+      (translated || typedNow) &&
+      !(await confirm({
+        title: 'Go back to the standard text?',
+        body: `The subject and the email you wrote are replaced${translated ? ', in other languages too' : ''}. Nothing changes for clients until you save.`,
+        confirmLabel: 'Use the standard text',
+      }))
+    )
+      return;
+    for (const key of parts) form.set(key, standard[key]);
+    // Sent empty, they are taken out: clients read ours in their own language again.
+    if (translated) setTexts({...texts, subject: {}, body: {}});
+  };
   const second = secondEmail({trigger, recipient, offsetMin: minutes || 0}, switches);
 
   /** Only a client's email before the start can ask. */
@@ -319,7 +341,7 @@ export function RuleDrawer({
             </>
           ) : (
             <>
-          <Field id="f-recipient" label="To" hint={editing?.askRating ? 'Always the client: it has a “Rate your visit” button. Turn ratings on or off in Booking settings.' : undefined}>
+          <Field id="f-recipient" label="To" hint={editing?.askRating ? 'Always the client: it has a “Rate your appointment” button. Turn ratings on or off in Booking settings.' : undefined}>
             <Select
               {...form.field('recipient')}
               onChange={event => pick({recipient: event.target.value as Recipient})}
@@ -350,6 +372,13 @@ export function RuleDrawer({
           <Field id="f-body" label="Email" error={form.error('body')} hint="Plain text: a blank line starts a new paragraph.">
             <textarea {...form.field('body')} {...used('body')} rows={8} />
           </Field>
+          {standard && !readOnly && (
+            <div>
+              <Button size="sm" variant="secondary" onClick={() => void backToStandard()}>
+                Back to the standard text
+              </Button>
+            </div>
+          )}
           {canAsk && (
             <Switch
               label="Ask if they are coming"
@@ -388,6 +417,7 @@ export function RuleDrawer({
                 <Field id="f-test-language" label="Language of the preview and the test" hint="Each client reads it in their own.">
                   <Select
                     id="f-test-language"
+                    data-view-only
                     aria-describedby="f-test-language-hint"
                     value={language && langs.includes(language) ? language : langs[0]}
                     onChange={event => setLanguage(event.target.value as Lang)}

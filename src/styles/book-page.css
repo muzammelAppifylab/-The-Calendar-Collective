@@ -37,80 +37,6 @@ body[data-bare] .book-page:has(:is(.book-panel, .bk-manage)) {
   }
 }
 
-.bare-footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-3) var(--space-4) var(--space-6);
-}
-
-.bare-footer-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-pill);
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.bare-footer-brand:hover {
-  color: var(--ink);
-}
-
-.bare-footer-brand:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.bare-footer-brand :is(.brand-logo, .brand-monogram) {
-  --brand-size: 20px;
-}
-
-.bare-footer > a:not(.bare-footer-brand) {
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-/* The visitor's language (LanguageSelect.astro): as quiet as the links beside it. */
-.lang-choice {
-  display: inline-flex;
-}
-
-.lang-choice select {
-  min-height: 32px;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.8rem;
-  letter-spacing: normal;
-  text-transform: none;
-  cursor: pointer;
-}
-
-.lang-choice select:hover {
-  border-color: var(--line);
-  color: var(--ink);
-}
-
-.lang-choice select:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-/* The list itself opens on the page's own colours, also in the dark. */
-.lang-choice option {
-  background: var(--card);
-  color: var(--ink);
-}
-
 /*
  * Read from the right (Arabic): an address, a number or a link is still typed from the left, and an arrow that points back
  * points the other way.
@@ -681,7 +607,8 @@ body:has(.book-page) {
   justify-items: center;
   align-content: start;
   gap: 2px;
-  width: 7.5rem;
+  min-width: 7.5rem;
+  max-width: 10.5rem;
   margin: 0;
   padding: var(--space-3) var(--space-2);
   border-radius: var(--radius);
@@ -716,7 +643,6 @@ body:has(.book-page) {
   border-top: 1px solid currentColor;
   font-size: 0.8125rem;
   font-weight: 600;
-  white-space: nowrap;
 }
 
 .bk-details-add {
@@ -754,6 +680,11 @@ body:has(.book-page) {
 .bk-details-card > .notice,
 .bk-details-card > .bk-confirm-box {
   margin: 0 var(--space-5) var(--space-4);
+}
+
+/* Beside the site's pill buttons (global.css leaves danger ones out). */
+.is-site .bk-manage .button.danger {
+  border-radius: var(--radius-pill);
 }
 
 /* The host asked for a new time: first on the page. */
@@ -1373,7 +1304,7 @@ body:has(.book-page) {
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-1) var(--space-2);
-    width: auto;
+    max-width: none;
     padding: var(--space-2) var(--space-3);
   }
 
@@ -1382,7 +1313,8 @@ body:has(.book-page) {
   }
 
   .bk-ticket-time {
-    margin: 0 0 0 auto;
+    margin: 0;
+    margin-inline-start: auto;
     padding: 0;
     border: 0;
   }
@@ -1410,6 +1342,17 @@ body:has(.book-page) {
 /* A single-use link: one line above the picker (an error in its place when the link can't book). */
 .bk-link-note {
   margin: 0 0 var(--space-4);
+}
+
+.book-pane .bk-link-note {
+  margin: var(--space-4) var(--space-5) 0;
+}
+
+/* As wide as the booking card under it. */
+.book-page > .wrap:has(> .book-panel) > .test-mode {
+  display: flex;
+  max-width: 1060px;
+  margin-inline: auto;
 }
 
 /* Above the calendar: why a time is gone, or that another time is being offered. */
@@ -1587,6 +1530,7 @@ body:has(.book-page) {
   justify-content: center;
   gap: var(--space-1) var(--space-5);
   margin-top: var(--space-5);
+  text-align: center;
 }
 
 .bk-help p,
@@ -2097,7 +2041,7 @@ section + section > .bk-step-title {
 }
 
 @media (max-width: 640px) {
-  .book-pane :is(.bk-durations, .bk-ticks, .bk-match) {
+  .book-pane :is(.bk-durations, .bk-ticks, .bk-match, .bk-link-note, .bk-pick-note) {
     margin-inline: var(--space-4);
   }
 

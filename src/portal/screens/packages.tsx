@@ -7,7 +7,7 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {formatMoney, formatWhen} from '../booking-shared';
 import {boughtPackageQuery, memberPlansQuery, packageBuyersQuery, packageServicesQuery, packagesQuery, salePricesQuery} from '../queries';
-import {Badge, Button, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, FormattedTextarea, FormGroup, LoadingBlock, LoadMore, Menu, Notice, Select, Switch, useForm, useToast} from '../ui';
+import {Badge, Button, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, FormattedTextarea, FormGroup, LoadingBlock, LoadMore, Menu, Notice, Select, Switch, useConfirm, useForm, useToast} from '../ui';
 import {dayText, moneyText, SalePayments} from './sale-parts';
 
 /**
@@ -27,7 +27,7 @@ const leftText = (b: BoughtPackage) => (b.state !== 'open' && b.state !== 'used'
 
 /** Under the price: when its slots come, and what happens to those nobody used. */
 function priceHint(renews: Renews | null | undefined): string {
-  if (renews === undefined) return 'Paid once, or every month or year. Prices are made on the Set up tab.';
+  if (renews === undefined) return 'Paid once, or every month or year. To make a price: open the dashboard where you manage this site: Payments, then Products, then Add product (with your own provider: the Set up tab here).';
   if (!renews) return 'Given once. They don’t end.';
   if (renews.every === 'month' && renews.count === 1) return 'New slots every month. Unused ones don’t carry over.';
   return `Paid every ${renews.count > 1 ? `${renews.count} ${renews.every}s` : renews.every}, but new slots come every month. Unused ones don’t carry over.`;
@@ -65,6 +65,7 @@ function PackageDrawer({open, editing, packages, onClose}: {open: boolean; editi
   const services = useQuery({...packageServicesQuery, enabled: open});
   const {prices, loading, onceMissing, plansMissing} = usePrices(open);
   const [ids, setIds] = useState<number[]>([]);
+  const [tried, setTried] = useState(false);
   const [onSale, setOnSale] = useState(false);
   const form = useForm<Values>(EMPTY, {
     name: [rules.required('Name the package.')],
@@ -78,13 +79,19 @@ function PackageDrawer({open, editing, packages, onClose}: {open: boolean; editi
       toast.success(editing ? 'Saved.' : onSale ? 'Package is on sale.' : 'Package made. It isn’t on sale yet.');
       onClose();
     },
-    onError: error => error instanceof ApiError && form.setServerErrors(error.fields),
+    onError: error => {
+      if (!(error instanceof ApiError)) return;
+      form.setServerErrors(error.fields);
+      // One of them was deleted meanwhile: what can't be seen any more can't stay chosen.
+      if (error.fields.serviceIds) void services.refetch().then(({data}) => data && setIds(now => now.filter(id => [...data.items, ...(editing?.services ?? [])].some(s => s.id === id))));
+    },
   });
   useEffect(() => {
     if (!open) return;
     save.reset();
     form.reset(editing ? {name: editing.name, description: editing.description, visits: String(editing.visits), priceKey: editing.priceKey} : EMPTY);
     setIds(editing?.serviceIds ?? []);
+    setTried(false);
     setOnSale(editing?.onSale ?? false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing?.id]);
@@ -125,14 +132,19 @@ function PackageDrawer({open, editing, packages, onClose}: {open: boolean; editi
     if (!save.isPending) onClose();
   };
   const fields = save.error instanceof ApiError ? save.error.fields : {};
+  const servicesError = (!tried || locked ? undefined : !ids.length ? 'Choose at least one service.' : ids.length > L.packageServices ? `Choose at most ${L.packageServices} services.` : undefined) ?? fields.serviceIds;
   return (
     <Drawer
       open={open}
       onClose={close}
       dismissible={!save.isPending}
+      unsaved={same ? false : undefined}
       title={editing ? 'Edit package' : 'New package'}
       description="Slots a client pays for, once or every month. Each booking uses one."
-      onSubmit={form.submit(v => save.mutate(body(v)))}
+      onSubmit={event => {
+        setTried(true);
+        form.submit(v => (locked || (ids.length > 0 && ids.length <= L.packageServices)) && save.mutate(body(v)))(event);
+      }}
       footer={
         <>
           <Button variant="secondary" onClick={close} disabled={save.isPending}>
@@ -158,9 +170,14 @@ function PackageDrawer({open, editing, packages, onClose}: {open: boolean; editi
         <Field id="f-visits" label={monthly ? 'Slots per month' : 'Slots'} hint="One slot books one service." error={form.error('visits')}>
           <input {...form.field('visits')} inputMode="numeric" maxLength={3} disabled={locked} />
         </Field>
-        <fieldset className="checkbox-group">
+        <fieldset className="checkbox-group" aria-describedby={servicesError ? 'f-services-error' : undefined}>
           <legend>Services it covers</legend>
-          {services.error ? (
+          {servicesError && (
+            <p className="field-error" id="f-services-error" role="alert">
+              {servicesError}
+            </p>
+          )}
+          {services.isLoadingError ? (
             <ErrorNote error={services.error} />
           ) : !services.data ? (
             <LoadingBlock rows={2} />
@@ -170,11 +187,6 @@ function PackageDrawer({open, editing, packages, onClose}: {open: boolean; editi
             ))
           ) : (
             <p className="muted">There are no services yet.</p>
-          )}
-          {fields.serviceIds && (
-            <p className="field-error" role="alert">
-              {fields.serviceIds}
-            </p>
           )}
         </fieldset>
         <Switch label="On sale" description="Shown on the Packages page and on the services it covers. Whoever has it keeps it when you stop selling." checked={onSale} onChange={setOnSale} />
@@ -201,7 +213,7 @@ function BoughtDrawer({id, canManage, onClose}: {id: number | null; canManage: b
   const {data, error} = useQuery({...boughtPackageQuery(id ?? 0), enabled: id !== null});
   const saved = () => queryClient.invalidateQueries({queryKey: ['packages']});
   const form = useForm({visits: '', reason: ''}, {
-    visits: [v => (/^[+-]?\d{1,3}$/.test(v.trim()) && Number(v) !== 0 && Math.abs(Number(v)) <= L.visits ? null : 'A number like 1, or -1 to take one away.')],
+    visits: [v => (/^[+-]?\d{1,3}$/.test(v.trim()) && Number(v) !== 0 ? (Math.abs(Number(v)) <= L.visits ? null : `At most ${L.visits} at a time.`) : 'A number like 1, or -1 to take one away.')],
     reason: [rules.required('Say why, in a few words.')],
   });
   const correct = useMutation({
@@ -344,10 +356,18 @@ const servicesText = ({services: s}: PackageAdmin) => `${s.slice(0, 2).map(x => 
 /** `making`: the header's "New package" was pressed. */
 export function PackagesPanel({canManage, making, onMade}: {canManage: boolean; making: boolean; onMade: () => void}) {
   const query = useQuery(packagesQuery);
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const toast = useToast();
   const [editing, setEditing] = useState<PackageAdmin | null>(null);
   const [buyers, setBuyers] = useState<number | null>(null);
   const [bought, setBought] = useState<number | null>(null);
   const items = query.data?.items;
+  const remove = async (p: PackageAdmin) => {
+    await bookingApi.deletePackage(p.id);
+    toast.success('Package deleted.');
+    await queryClient.invalidateQueries({queryKey: ['packages']});
+  };
   const shown = items?.find(p => p.id === buyers);
   const columns: Column<PackageAdmin>[] = [
     {
@@ -391,7 +411,27 @@ export function PackagesPanel({canManage, making, onMade}: {canManage: boolean; 
       cell: p => (
         <Menu
           label={`Actions for “${p.name}”`}
-          items={[...(canManage ? [{label: 'Edit', icon: 'pencil', onSelect: () => setEditing(p)} as const] : []), {label: isMonthly(p) ? 'Who subscribed' : 'Who bought it', icon: 'users', onSelect: () => setBuyers(p.id)}]}
+          items={[
+            ...(canManage ? [{label: 'Edit', icon: 'pencil', onSelect: () => setEditing(p)} as const] : []),
+            {label: isMonthly(p) ? 'Who subscribed' : 'Who bought it', icon: 'users', onSelect: () => setBuyers(p.id)},
+            ...(canManage
+              ? [
+                  {
+                    label: 'Delete',
+                    icon: 'trash',
+                    danger: true,
+                    onSelect: () =>
+                      void confirm({
+                        title: `Delete “${p.name}”?`,
+                        body: `This can’t be undone. Only a package that was never sold can be deleted${isMonthly(p) ? ', 2 days after you take it off sale or last change it: somebody may be paying right now' : ''}.`,
+                        confirmLabel: 'Delete package',
+                        pendingLabel: 'Deleting…',
+                        action: () => remove(p),
+                      }),
+                  } as const,
+                ]
+              : []),
+          ]}
         />
       ),
     },

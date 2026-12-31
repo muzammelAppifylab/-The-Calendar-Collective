@@ -42,4 +42,5 @@ export const scripts = {
   'event.choose': 'Choose a ticket.',
   'event.get': 'Get my ticket',
   'event.pay': 'Go on to pay',
+  'event.kept': {one: 'Your seat is kept until {time}.', other: 'Your seats are kept until {time}.'},
 } as const satisfies Catalogue;

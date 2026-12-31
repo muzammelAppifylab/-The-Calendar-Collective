@@ -25,7 +25,7 @@ import {clearAppointmentCaches, hoursOut, overrideData, parseDateOverrides, pars
  *   GET    /site-api/schedules?ownerId=     a host's schedules (default: mine), the default first
  *   GET    /site-api/schedules/:id
  *   POST   /site-api/schedules              {ownerId?, name, timezone, isDefault?, weeklyHours, dateOverrides, trips?}
- *   PATCH  /site-api/schedules/:id          any of those but ownerId; hours given = replaced
+ *   PATCH  /site-api/schedules/:id          any of those but ownerId; hours given = replaced; `seen` (its `updatedAt`): 409 `changed` when it was saved since
  *   DELETE /site-api/schedules/:id          409 `schedule_in_use` while an appointment links it
  * Another host's schedule (without `manage`) is a 404, never a 403: no oracle.
  */
@@ -82,6 +82,8 @@ interface ScheduleInput {
   weeklyHours?: WeeklyRow[];
   dateOverrides?: OverrideRow[];
   trips?: Trip[];
+  /** The `updatedAt` it was read with: refused when somebody saved it since. Left out = not checked. */
+  seen?: string;
 }
 
 /** Trips as sent (`[{from, until, timezone}]`): real dates in order, a real zone, and never two on one day. */
@@ -144,6 +146,7 @@ export function parseSchedule(raw: unknown, partial: boolean): {input: ScheduleI
     const out = parseTrips(v.trips, fields);
     if (out) input.trips = out;
   }
+  if (partial && typeof v.seen === 'string') input.seen = v.seen;
   return {input, fields};
 }
 
@@ -189,6 +192,10 @@ const toDetail = (row: DetailRow): ScheduleDetail => ({...toSummary(row), ...hou
 
 const notFound = (c: Context) => c.json(problem('not_found', 'No such schedule.'), 404);
 
+/** Two of one host with the same name can't be told apart where one is picked. */
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const nameTaken = (c: Context) => c.json(invalid({name: 'Another schedule has this name. Choose a different one.'}), 422);
+
 const isUnique = (error: unknown) => (error as {code?: unknown} | null)?.code === 'P2002';
 
 export const scheduleRoutes = new Hono()
@@ -220,10 +227,11 @@ export const scheduleRoutes = new Hono()
     const db = c.var.db;
     const owner = await ownerFor(c, db, input.ownerId);
     if (!owner) return c.json(problem('not_found', 'No such host.'), 404);
-    const existing = await db.availabilitySchedule.findMany({where: {ownerId: owner}, select: {id: true, isDefault: true}, take: L.schedulesPerHost});
+    const existing = await db.availabilitySchedule.findMany({where: {ownerId: owner}, select: {id: true, name: true, isDefault: true}, take: L.schedulesPerHost});
     if (existing.length >= L.schedulesPerHost) {
       return c.json(problem('too_many_schedules', `A host keeps at most ${L.schedulesPerHost} schedules. Delete one first.`), 409);
     }
+    if (existing.some(s => sameName(s.name, input.name!))) return nameTaken(c);
     // A host's first schedule is their default; making another the default unsets the old one.
     const isDefault = input.isDefault === true || !existing.some(s => s.isDefault);
     const create = db.availabilitySchedule.create({
@@ -257,15 +265,22 @@ export const scheduleRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const {all, people} = await ownScope(c);
-    const found = id ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: {in: people}})}, select: {id: true, ownerId: true, isDefault: true}}) : null;
+    const found = id ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: {in: people}})}, select: {id: true, ownerId: true, name: true, isDefault: true}}) : null;
     if (!found) return notFound(c);
     if (input.isDefault === false && found.isDefault) {
       return c.json(invalid({isDefault: 'Make another schedule the default instead.'}), 422);
     }
-    // Hours given = replaced as a whole (one update: Prisma runs it in one transaction).
-    const update = db.availabilitySchedule.update({
+    // Only a new name is checked: two that already share one can still change their hours.
+    if (input.name !== undefined && !sameName(input.name, found.name)) {
+      const others = await db.availabilitySchedule.findMany({where: {ownerId: found.ownerId, id: {not: found.id}}, select: {name: true}, take: L.schedulesPerHost});
+      if (others.some(s => sameName(s.name, input.name!))) return nameTaken(c);
+    }
+    // Hours given = replaced as a whole.
+    const update = {
       where: {id: found.id},
       data: {
+        // Said here: Prisma leaves it as it is when only the lists change.
+        updatedAt: new Date(),
         ...(input.name !== undefined ? {name: input.name} : {}),
         ...(input.timezone !== undefined ? {timezone: input.timezone} : {}),
         ...(input.isDefault ? {isDefault: true} : {}),
@@ -274,17 +289,24 @@ export const scheduleRoutes = new Hono()
         ...(input.trips ? {trips: {deleteMany: {}, create: tripData(input.trips)}} : {}),
       },
       select: detailSelect,
-    });
+    } satisfies Prisma.AvailabilityScheduleUpdateArgs;
     let row;
     try {
-      row =
-        input.isDefault && !found.isDefault
-          ? (await db.$transaction([db.availabilitySchedule.updateMany({where: {ownerId: found.ownerId, isDefault: true}, data: {isDefault: false}}), update]))[1]
-          : await update;
+      row = await db.$transaction(async tx => {
+        // Their schedules' rows first, always in one order: a second save waits here, then sees what the first one wrote.
+        const locked = await tx.$queryRaw<{id: number; updated_at: Date}[]>`SELECT "id", "updated_at" FROM "availability_schedules" WHERE "owner_id" = ${found.ownerId} ORDER BY "id" FOR UPDATE`;
+        const now = locked.find(s => s.id === found.id);
+        if (!now) return 'gone' as const;
+        if (input.seen !== undefined && input.seen !== new Date(now.updated_at).toISOString()) return 'changed' as const;
+        if (input.isDefault && !found.isDefault) await tx.availabilitySchedule.updateMany({where: {ownerId: found.ownerId, isDefault: true}, data: {isDefault: false}});
+        return tx.availabilitySchedule.update(update);
+      });
     } catch (error) {
       if (isUnique(error)) return c.json(problem('conflict', 'Another change to these schedules just happened. Try again.'), 409);
       throw error;
     }
+    if (row === 'gone') return notFound(c);
+    if (row === 'changed') return c.json(problem('changed', 'Somebody changed this schedule since you opened it. Load the newest, then make your change again.'), 409);
     // Every appointment using it now has other hours: clear each cached view (bounded, see the helper).
     await clearAppointmentCaches(db, {scheduleId: found.id});
     return c.json({schedule: toDetail(row)});
@@ -299,15 +321,19 @@ export const scheduleRoutes = new Hono()
     const inUse = () =>
       c.json(problem('schedule_in_use', 'Appointments use this schedule. Give them other hours first, then delete it.'), 409);
     if (found._count.appointments > 0) return inUse();
-    // Deleting the default hands it to the host's oldest other schedule, in the same transaction.
-    const next = found.isDefault
-      ? await db.availabilitySchedule.findFirst({where: {ownerId: found.ownerId, id: {not: found.id}}, select: {id: true}, orderBy: {id: 'asc'}})
-      : null;
     try {
-      await db.$transaction([
-        db.availabilitySchedule.delete({where: {id: found.id}, select: {id: true}}),
-        ...(next ? [db.availabilitySchedule.update({where: {id: next.id}, data: {isDefault: true}, select: {id: true}})] : []),
-      ]);
+      const gone = await db.$transaction(async tx => {
+        // The same rows in the same order as a save (PATCH), so the two never wait for each other.
+        const locked = await tx.$queryRaw<{id: number; is_default: boolean}[]>`SELECT "id", "is_default" FROM "availability_schedules" WHERE "owner_id" = ${found.ownerId} ORDER BY "id" FOR UPDATE`;
+        const now = locked.find(s => s.id === found.id);
+        if (!now) return true;
+        await tx.availabilitySchedule.delete({where: {id: found.id}, select: {id: true}});
+        // Deleting the default hands it to the host's oldest other schedule.
+        const next = now.is_default ? locked.find(s => s.id !== found.id) : undefined;
+        if (next) await tx.availabilitySchedule.update({where: {id: next.id}, data: {isDefault: true}, select: {id: true}});
+        return false;
+      });
+      if (gone) return notFound(c);
     } catch (error) {
       // P2003: an appointment linked it since the check (Restrict).
       if ((error as {code?: unknown} | null)?.code === 'P2003') return inUse();

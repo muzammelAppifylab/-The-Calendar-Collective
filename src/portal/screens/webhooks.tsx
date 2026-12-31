@@ -201,6 +201,7 @@ function WebhookDrawer({open, editing, onClose}: {open: boolean; editing: Webhoo
       open={open}
       onClose={close}
       dismissible={!save.isPending}
+      unsaved={done || same ? false : undefined}
       title={done ? 'Your new webhook' : editing ? 'Edit webhook' : 'New webhook'}
       description={done ? undefined : 'Each event you choose is sent to this address within a minute.'}
       onSubmit={event => {
@@ -351,6 +352,8 @@ function DeliveriesDrawer({webhook, readOnly, onClose}: {webhook: WebhookSubscri
     onError: error => toast.danger(error.message),
     onSettled: () => deliveries.refetch(),
   });
+  // Off: what still waits is never sent (the server drops it when its turn comes), unless the webhook is on again by then.
+  const stateOf = (d: WebhookDeliveryItem): DeliveryStatus => (d.status === 'pending' && webhook?.status !== 'active' ? 'cancelled' : d.status);
   const columns: Column<WebhookDeliveryItem>[] = [
     {
       key: 'event',
@@ -362,7 +365,7 @@ function DeliveriesDrawer({webhook, readOnly, onClose}: {webhook: WebhookSubscri
         </span>
       ),
     },
-    {key: 'status', header: 'Status', width: 'shrink', cell: d => <StatusBadge tone={DELIVERY[d.status].tone}>{DELIVERY[d.status].label}</StatusBadge>},
+    {key: 'status', header: 'Status', width: 'shrink', cell: d => <StatusBadge tone={DELIVERY[stateOf(d)].tone}>{DELIVERY[stateOf(d)].label}</StatusBadge>},
     {
       key: 'answer',
       header: 'Last answer',
@@ -376,7 +379,7 @@ function DeliveriesDrawer({webhook, readOnly, onClose}: {webhook: WebhookSubscri
         ),
     },
     {key: 'tries', header: 'Tries', width: 'shrink', hideOnMobile: true, cell: d => <span className="num">{d.attempts}</span>},
-    {key: 'when', header: 'When', width: 'shrink', hideOnMobile: true, cell: d => (d.nextAt ? `${when(d.createdAt)} · next try ${when(d.nextAt)}` : when(d.createdAt))},
+    {key: 'when', header: 'When', width: 'shrink', hideOnMobile: true, cell: d => (d.nextAt && stateOf(d) === 'pending' ? `${when(d.createdAt)} · next try ${when(d.nextAt)}` : when(d.createdAt))},
     ...(readOnly
       ? []
       : [
@@ -606,7 +609,7 @@ function WebhooksPanel({readOnly, frame}: {readOnly: boolean; frame: (children: 
         </>
       )}
       <WebhookDrawer open={drawer !== null} editing={typeof drawer === 'object' ? drawer : null} onClose={() => setDrawer(null)} />
-      <DeliveriesDrawer webhook={log} readOnly={readOnly} onClose={() => setLog(null)} />
+      <DeliveriesDrawer webhook={log && (items?.find(w => w.id === log.id) ?? log)} readOnly={readOnly} onClose={() => setLog(null)} />
     </>
   );
 }

@@ -1,4 +1,4 @@
-import {addDays, dateIn, isCalendarDate, isTimeZone, zonedToUtc} from './slots';
+import {addDays, dateIn, isCalendarDate, isTimeZone, timeIn, zonedToUtc} from './slots';
 
 /**
  * Reads the busy times out of an iCalendar file (RFC 5545), as calendar links serve them (src/server/calendar-links.ts).
@@ -479,8 +479,8 @@ export function readIcs(text: string, from: Date, to: Date, zone: string): IcsRe
 function localIn(ms: number, zone: Zone, fallback: Local): Local {
   if (zone.kind === 'utc') return localAt(ms);
   if (zone.kind === 'own') return localAt(ms + ownOffset(zone, localAt(ms)) * 1000);
-  const date = dateIn(ms, zone.name);
-  const midnight = zonedToUtc(date, 0, zone.name).getTime();
-  const guess = {date, sec: Math.round((ms - midnight) / 1000)};
-  return instant(guess, zone) === ms ? guess : instant({date, sec: guess.sec + 3600}, zone) === ms ? {date, sec: guess.sec + 3600} : instant({date, sec: guess.sec - 3600}, zone) === ms ? {date, sec: guess.sec - 3600} : fallback;
+  const [hours, minutes] = timeIn(ms, zone.name).split(':').map(Number);
+  const local = {date: dateIn(ms, zone.name), sec: hours! * 3600 + minutes! * 60 + (Math.floor(ms / 1000) % 60)};
+  // Of an hour that comes twice, only one has a wall clock that leads back to it.
+  return instant(local, zone) === ms ? local : fallback;
 }

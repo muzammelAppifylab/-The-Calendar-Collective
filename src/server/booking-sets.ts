@@ -7,7 +7,7 @@ import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
 import {english} from './client-language';
 import {lockAll} from './host-locks';
-import {calendarKeysOf, hostKeyOf, isPooled, type LiveAppointment, loadIntervals, offersAllowed, poolMembers, slotRulesOf, slotsOf} from './routes/appointments';
+import {calendarKeysOf, hostKeyOf, isPooled, type LiveAppointment, loadIntervals, offersAllowed, poolMembers, slotRulesOf, slotsOf, withoutKept} from './routes/appointments';
 import {backstop, insertIfFree, LOCK_WAIT, lockClient, type NewBooking, Refused} from './routes/bookings';
 import {dateIn, explainStart, freeHostsAt, rankHosts, timeIn, zonedToUtc} from './slots';
 
@@ -61,7 +61,7 @@ export function repeatStarts(timeZone: string, start: Date, every: Every, count:
 export async function checkRepeat(db: PrismaClient, a: LiveAppointment, starts: readonly Date[], durationMin: number, now: Date): Promise<RepeatAnswer> {
   const times = starts.map(s => s.getTime());
   const range = {start: new Date(Math.min(...times)), end: new Date(Math.max(...times) + durationMin * MINUTE)};
-  const loaded = await loadIntervals(db, a, range, 0, true);
+  const loaded = withoutKept(await loadIntervals(db, a, range, 0, true), a, k => k.appointmentId === a.id && k.startMs === times[0]);
   for (const [host, list] of loaded.intervals) loaded.intervals.set(host, list.filter(iv => !(iv.held && iv.appointmentId === a.id && iv.startMs === times[0])));
   const freeWith = (one: LiveAppointment) => starts.map(start => slotsOf(one, loaded, {start, end: new Date(start.getTime() + 1)}, now, durationMin).some(s => s.start.getTime() === start.getTime()));
   const hosts = isPooled(a) ? a.pool.map(p => freeWith({...a, pool: [p]})) : [freeWith(a)];

@@ -328,12 +328,24 @@ export const MOVE_PAST_DAYS = [0, 1, 3, 7, 14, 30] as const;
 export const changesAllowed = (a: {allowCancel: boolean; allowMove: boolean}): 'cancel or reschedule' | 'cancel' | 'reschedule' | null =>
   a.allowCancel ? (a.allowMove ? 'cancel or reschedule' : 'cancel') : a.allowMove ? 'reschedule' : null;
 
-/** Which of the texts about changing a booking it takes (`…both`, `…cancel`, `…move`); null = nothing by themselves. Pure. */
-export const changeKind = (a: {allowCancel: boolean; allowMove: boolean}): 'both' | 'cancel' | 'move' | null => (a.allowCancel ? (a.allowMove ? 'both' : 'cancel') : a.allowMove ? 'move' : null);
+/**
+ * Which of the texts about changing a booking it takes (`…both`, `…cancel`, `…move`); null = nothing by themselves. With the
+ * start, also null once its cutoff has passed: a booking made late may never have been theirs to change. Pure.
+ */
+export const changeKind = (a: {allowCancel: boolean; allowMove: boolean; cancelCutoffMin?: number | null}, startsAt?: Date, now = Date.now()): 'both' | 'cancel' | 'move' | null =>
+  startsAt && startsAt.getTime() - (a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin) * 60_000 <= now ? null : a.allowCancel ? (a.allowMove ? 'both' : 'cancel') : a.allowMove ? 'move' : null;
 
-/** The same as the note of a calendar entry the client adds. Pure. */
-export const entryNote = (a: {allowCancel: boolean; allowMove: boolean}, t?: Say): string =>
-  t ? t(`entry.${changeKind(a) ?? 'join'}`) : `${a.allowCancel ? (a.allowMove ? 'Join, change or cancel' : 'Join or cancel') : a.allowMove ? 'Join or change' : 'Join'} this booking from your confirmation email.`;
+/** Kinds of place a client joins from their confirmation email. */
+export const joinsOnline = (kind: LocationKind | undefined): boolean => kind === 'LINK' || kind === 'PLATFORM_MEETING';
+
+/** The host opens a platform meeting around its start: "Join" shows from this many minutes before. */
+export const JOIN_MINUTES = 15;
+/** Whether "Join" shows now; a host's own link always does. Pure. */
+export const joinOpen = (b: {startsAt: string; platformMeeting: boolean}, now = Date.now()): boolean => !b.platformMeeting || Date.parse(b.startsAt) - now <= JOIN_MINUTES * 60_000;
+
+/** The same as the note of a calendar entry the client adds; `online`: there is something to join; `startsAt`: as in `changeKind`. Pure. */
+export const entryNote = (a: {allowCancel: boolean; allowMove: boolean; cancelCutoffMin?: number | null}, t?: Say, online = true, startsAt?: Date): string =>
+  t ? t(online ? `entry.${changeKind(a, startsAt) ?? 'join'}` : `entry.see.${changeKind(a, startsAt) ?? 'none'}`) : `${a.allowCancel ? (a.allowMove ? 'Join, change or cancel' : 'Join or cancel') : a.allowMove ? 'Join or change' : 'Join'} this booking from your confirmation email.`;
 
 /**
  * A cutoff in words: `0` → "the start", `90` → "90 minutes", `240` → "4 hours", `1440` → "1 day",
@@ -635,10 +647,14 @@ export interface BookingView {
   refund?: 'owed' | 'sent';
   /** Booked with a slot of a package of theirs. */
   fromPackage: boolean;
+  /** On its manage page: that package has new slots each month, and one of a month that is over can't be used again. */
+  packageMonthly?: boolean;
   /** Their membership includes it: nothing is paid. */
   fromMembership: boolean;
   /** On its manage page: until which day a cancel gives them the visit back to use; null = that billing period is over. */
   visitBackUntil?: string | null;
+  /** On its manage page: no time from then on can be moved to, as their membership or subscription ends. */
+  moveEndsAt?: string;
   /** The owner's own cancellation policy, as it is now; '' = none. */
   policyText: string;
   /** The policy in other languages; the service's title and the calendar entry have theirs. Read them all with `bookingIn`. */
@@ -689,7 +705,7 @@ export interface AppointmentSummary {
   waitMin: number;
   /** Only members of some of the site's memberships can book it. */
   membersOnly: boolean;
-  /** When a booking waits for its host's yes. */
+  /** When a booking waits for its host's yes (a paid one: only where they pay after it). The editor's own record has the setting as it was saved. */
   approval: ApprovalRule;
   /** Made for one meeting, with its single-use link: never listed, and booked only through the link. */
   oneOff: boolean;
@@ -906,6 +922,8 @@ export interface PublicHost extends HostPageLook {
 /** A host's own profile as they edit it (`GET/PUT /site-api/hosts/manage`). */
 export interface HostProfileAdmin extends HostPageLook {
   hostId: number;
+  /** No role lets them host: nobody can book them, and their page is a 404. */
+  canHost: boolean;
   name: string;
   /** The page's address; null = no page yet (`suggestedSlug` is made from the name). */
   slug: string | null;
@@ -928,7 +946,8 @@ export type HostProfileBody = {hostId?: number; slug: string; bio?: string; time
 >;
 
 export interface AppointmentsPage {
-  items: AppointmentSummary[];
+  /** `noHost`: live, but nobody it is with can host (suspended, or no role that lets them), so nobody can book it. */
+  items: (AppointmentSummary & {noHost: boolean})[];
   nextBefore: number | null;
 }
 
@@ -991,6 +1010,8 @@ export interface BookingAdminRow {
   cancelNote: string | null;
   /** How many guests the invitee added. */
   guestCount: number;
+  /** A meeting poll's, for several people: there is no client's address, and everybody who can come is emailed when it is moved or cancelled. */
+  everybodyEmailed: boolean;
   /** A paid booking that was cancelled: refund it in the payment provider, then mark it refunded. */
   needsRefund: boolean;
   /** Its payment went back (the provider said so, or staff marked it); null = no. */
@@ -1061,8 +1082,8 @@ export interface HandoverHosts {
 export interface BookingAdminDetail extends BookingAdminRow {
   /** The guests' addresses: in full only for holders of `site:booking:emails`, masked otherwise. */
   guests: string[];
-  /** The same guests with their place (what a change names them by) and whether they came. */
-  guestList: {position: number; email: string; noShow: boolean}[];
+  /** The same guests with their place (what a change names them by) and whether they came. `name`: they answered the meeting poll it came from (and are emailed); null = a guest somebody added. */
+  guestList: {position: number; name: string | null; email: string; noShow: boolean}[];
   /** Guests may be added or removed now (the service allows them, and it isn't over). */
   canEditGuests: boolean;
   /** Who marked the payment at the location as made. */
@@ -1076,6 +1097,8 @@ export interface BookingAdminDetail extends BookingAdminRow {
   /** `value`: the answer as text; `values`: the ticked choices of a `checkboxes` question. */
   answers: BookingAnswer[];
   checkoutId: string | null;
+  /** What was paid online, read from the payment itself; null = nothing was, or it isn't known. */
+  paidOnline: {amountMinor: number; currency: string} | null;
   cancelledAt: string | null;
   /** Staff cancelled or declined it and chose not to tell the client. */
   keptQuiet: boolean;
@@ -1117,7 +1140,7 @@ export interface CalendarBooking {
   invitee: {name: string};
   /** The viewer may move it: confirmed, not over, and theirs to manage. */
   canMove: boolean;
-  /** Its client gets emails about it (never their address). */
+  /** Its client, or everybody who can come to a meeting poll's, gets emails about it (never their address). */
   emailed: boolean;
 }
 
@@ -1159,6 +1182,12 @@ export interface MyBooking {
   fromPackage: boolean;
   /** Paid: cancelling it owes the money back. */
   paid?: true;
+  /** What they paid (null: the amount isn't known here), and where that money is now; `back`: a part of it was sent back. */
+  charged?: {amount: {amountMinor: number; currency: string} | null; state: 'paid' | 'owed' | 'refunded'; back?: {amountMinor: number; currency: string}};
+  /** Not paid yet, and its time is kept for them `until` then. `path`: its checkout; null = it has no page of its own. `again`: `POST …/mine/:id/pay` opens it again. */
+  finish?: {until: string; path: string | null; again?: true};
+  /** Cancelled without anybody cancelling a booking: why. */
+  why?: 'declined' | 'withdrawn' | 'not_answered' | 'not_paid' | 'payment_failed' | 'taken';
   /** Still to pay at the location, as money ("€20.00"). */
   toPay?: string;
   /** Approved: until when it can be paid; absent = nothing to pay. */
@@ -1486,9 +1515,10 @@ export interface ComingBooking {
   tag: number | null;
   /** They have said so already. */
   attending: boolean;
-  /** What the service lets them do by themselves. */
+  /** What the service lets them do by themselves, and until how long before the start. */
   allowCancel: boolean;
   allowMove: boolean;
+  cancelCutoffMin: number | null;
   /** The language it was booked in, when it kept one. */
   language?: string;
 }
@@ -1506,13 +1536,13 @@ export interface BookingAttention {
   waiting: number;
 }
 
-/** What a host still has here, before their account is suspended (`GET /site-api/bookings/admin/leaving/:userId`). */
+/** What a host still has here, before their account is suspended or they lose the role that lets them host (`GET /site-api/bookings/admin/leaving/:userId`). */
 export interface HostLeaving {
   /** Their upcoming bookings, counted to 100 at most, and the first few. */
   upcoming: number;
   next: {id: number; startsAt: string; name: string; title: string}[];
-  /** The live one-host services that stop taking bookings without them. */
-  services: {id: number; title: string}[];
+  /** The live one-host services that stop taking bookings without them. `copy`: of a template, so its host stays its host. */
+  services: {id: number; title: string; copy: boolean}[];
 }
 
 /** Bookings already in a time off (`GET /site-api/time-off/bookings`): they stay on unless somebody moves or cancels them. */

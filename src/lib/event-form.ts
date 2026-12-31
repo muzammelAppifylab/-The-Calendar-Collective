@@ -20,7 +20,7 @@ export function showLocalTimes(root: ParentNode = document): void {
 }
 
 /** The seats somebody still has to pay for, for this tab: they are offered again when they come back to the event. */
-type Kept = {path: string; until: string};
+type Kept = {path: string; until: string; count: number};
 const keptName = (slug: string) => `event-seats:${slug}`;
 function keep(slug: string, kept: Kept): void {
   try {
@@ -53,7 +53,7 @@ export function bindEventForm(form: HTMLFormElement): void {
   const kept = keptOf(slug);
   const note = document.querySelector<HTMLElement>('[data-kept]');
   if (kept && note) {
-    note.querySelector('[data-kept-until]')!.textContent = eventHour(kept.until, myZone(), t);
+    note.querySelector('[data-kept-text]')!.textContent = t('event.kept', {count: kept.count, time: eventHour(kept.until, myZone(), t)});
     note.querySelector<HTMLAnchorElement>('[data-kept-link]')!.href = kept.path;
     note.hidden = false;
   }
@@ -85,7 +85,7 @@ export function bindEventForm(form: HTMLFormElement): void {
       const {res, data, result} = await postJson(siteFetch, `/site-api/events/by-slug/${encodeURIComponent(slug)}/sign-up`, body, {'idempotency-key': attemptKey(attempt), ...languageHeader()});
       if (res && res.status < 500) forgetAttempt(attempt);
       if (!result.ok || typeof data?.path !== 'string' || !data.path.startsWith('/ticket/')) return result.ok ? {ok: false, message: t('form.failed')} : result;
-      if (data.pay && typeof data.heldUntil === 'string') keep(slug, {path: data.path, until: data.heldUntil});
+      if (data.pay && typeof data.heldUntil === 'string') keep(slug, {path: data.path, until: data.heldUntil, count: body.quantity});
       return {ok: true, redirect: data.pay ? `${data.path}?pay` : data.path};
     },
   });
@@ -98,7 +98,9 @@ export function bindTicket(root: HTMLElement): void {
   const api = `/site-api/events/by-link/${root.dataset.ticket}`;
   const until = root.querySelector<HTMLTimeElement>('[data-until]');
   if (until) until.textContent = eventHour(until.dateTime, myZone(), t);
-  if (root.dataset.status !== 'HELD') forgetSeats(root.dataset.slug!);
+  // Another ticket of theirs says nothing about the seats that wait for payment.
+  const slug = root.dataset.slug;
+  if (slug && root.dataset.status !== 'HELD' && keptOf(slug)?.path === `/ticket/${root.dataset.ticket}/`) forgetSeats(slug);
 
   const press = (name: string, path: string, body: () => unknown, done: (data: Record<string, unknown> | null) => void) => {
     const button = root.querySelector<HTMLButtonElement>(`[data-${name}]`);

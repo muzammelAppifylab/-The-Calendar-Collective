@@ -10,6 +10,7 @@ import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {type ActionRow, cancelBookings, cancelRefusal, declineBookings, declineRefusal, markNoShow, noShowRefusal} from '../booking-actions';
 import {EMAIL_CLIENT_WRONG, emailClientOf} from '../cancel-quietly';
+import {renamePollBooking} from '../poll-booking';
 import {guestLinks, guestPlaces, saveGuests} from '../booking-guests';
 import {sendMoveAsk} from '../booking-notices';
 import {maskEmail, staffScopeSql} from '../booking-queries';
@@ -19,6 +20,7 @@ import {chainMoveSlots, chainOf} from '../chain-moves';
 import {withOwnHosts} from '../choose-hosts';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
+import {moveEnds} from '../member-booking';
 import {mineWhere} from '../my-bookings';
 import {PERMISSIONS} from '../permissions';
 import {addDays, groupByDate, zonedToUtc} from '../slots';
@@ -28,6 +30,7 @@ import {loadBookableAppointment, loadIntervals, slotsOf} from './appointments';
 import {loadBookingSettings} from './booking-settings';
 import {
   approveRequest,
+  askedToMove,
   cancelBody,
   changed,
   changesOf,
@@ -116,7 +119,9 @@ async function ownSlots(c: Context, db: PrismaClient, row: ViewRow, q: {from: st
   const chain = await chainOf(db, row.id, async (service, part) => ({a: (await withOwnHosts(db, service, part.id)) ?? service, covering: false}));
   if (chain === 'gone') return c.json(problem('not_bookable', t('err.chainGone')), 409);
   const free = async () => (chain ? chainMoveSlots(db, chain, range, now, true) : slotsOf(a, await loadIntervals(db, a, range, row.id, true), range, now, minutesOf(row)));
-  const slots = range.end.getTime() <= now.getTime() ? [] : (await free()).filter(slot => slot.start.getTime() !== row.startsAt.getTime());
+  // As the move decides it: not past the end of the membership or subscription it was booked with, or that the service asks for.
+  const [found, ends] = await Promise.all([range.end.getTime() <= now.getTime() ? [] : free(), askedToMove(row) ? null : moveEnds(db, row, own, range.end)]);
+  const slots = found.filter(slot => slot.start.getTime() !== row.startsAt.getTime() && (!ends || slot.start < ends));
   const answer: SlotsAnswer = {tag: a.tag ?? null, timezone: q.tz, from: q.from, to: q.to, days: groupByDate(slots, q.tz)};
   return c.json(answer);
 }
@@ -233,7 +238,7 @@ export const bookingToolRoutes = new Hono()
     const row = await db.booking.findFirst({
       where,
       select: {
-        id: true, version: true, status: true, startsAt: true, endsAt: true, email: true, userId: true, erasedAt: true,
+        id: true, version: true, status: true, startsAt: true, endsAt: true, email: true, userId: true, erasedAt: true, appointmentId: true,
         guests: {select: {position: true, email: true}, orderBy: {position: 'asc'}, take: L.guests},
         appointment: {select: {allowGuests: true, capacity: true}},
       },
@@ -251,6 +256,7 @@ export const bookingToolRoutes = new Hono()
       const places = stay.size + added.length > L.guests ? null : guestPlaces(taken, remove, added.length);
       if (!places) return c.json(invalid({add: `A booking has at most ${L.guests} guests.`}), 422);
       if (!(await saveGuests(db, row, remove, added.map((email, i) => ({position: places[i]!, email})), Prisma.sql`b."ends_at" > now()`))) return changed(c);
+      if (remove.length && !booker) await renamePollBooking(db, row);
       // How many, never who.
       await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_guests_changed', target: ['booking', id], meta: {added: added.length, removed: remove.length}});
       background(c, kickEffects(c.req.url));
@@ -291,7 +297,7 @@ export const bookingToolRoutes = new Hono()
       )
       SELECT t.open, t.is_missed, EXISTS (SELECT 1 FROM u) AS changed FROM t`;
     if (!row) return c.json(problem('not_found', 'No such guest on this booking.'), 404);
-    if (!row.open) return c.json(problem('not_allowed', 'You can mark this once the visit has started.'), 409);
+    if (!row.open) return c.json(problem('not_allowed', 'You can mark this once the appointment has started.'), 409);
     if (row.changed) await audit(db, {actorUserId: c.var.viewer.id, action: missed ? 'booking_guest_no_show' : 'booking_guest_came', target: ['booking', id]});
     return c.json({ok: true, missed});
   })
@@ -309,7 +315,7 @@ export const bookingToolRoutes = new Hono()
       )
       SELECT ("status" IN ('CONFIRMED', 'NO_SHOW') AND "starts_at" <= now()) AS open, EXISTS (SELECT 1 FROM u) AS changed FROM "bookings" WHERE "id" = ${id}`;
     if (!row) return c.json(problem('not_found', NO_BOOKING), 404);
-    if (!row.open) return c.json(problem('not_allowed', 'You can mark this once the visit has started.'), 409);
+    if (!row.open) return c.json(problem('not_allowed', 'You can mark this once the appointment has started.'), 409);
     if (row.changed) await audit(db, {actorUserId: c.var.viewer.id, action: missed ? 'booking_host_no_show' : 'booking_host_came', target: ['booking', id]});
     return c.json({ok: true, missed});
   })

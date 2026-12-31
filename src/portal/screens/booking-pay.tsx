@@ -2,38 +2,30 @@ import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useState} from 'react';
 
 import type {BookingAdminDetail, BookingAdminRow} from '../../lib/booking';
-import {PAID_HOW, PAID_HOW_LABELS, type PaidHow, toPayText} from '../../lib/prices';
-import {REFUND_HOW} from '../../lib/sales';
+import {PAID_HOW, PAID_HOW_LABELS, type PaidHow, paymentWords, toPayText} from '../../lib/prices';
+import {type Money, REFUND_WAY} from '../../lib/sales';
 import {bookingApi} from '../booking-api';
 import {formatMoney, formatWhen} from '../booking-shared';
 import {Button, Card, ErrorNote, Field, Select} from '../ui';
 
-/** Cancelled for one of these: it was never confirmed, so nothing was paid. */
-const UNPAID = ['payment_failed', 'payment_timeout', 'declined', 'withdrawn', 'not_answered'];
+/** `paymentWords` (`src/lib/prices.ts`), with the amounts written the reader's way. */
+export const paymentText = (b: BookingAdminRow, priceName: (key: string) => string | null, paid?: Money | null): string => paymentWords(b, priceName, paid, formatMoney);
 
-/** What a booking cost and how it was paid, in a few words. `priceName`: a price key as an amount; null when it can't be read. */
-export function paymentText(b: BookingAdminRow, priceName: (key: string) => string | null): string {
-  if (b.due) {
-    const amount = formatMoney(b.due.amountMinor, b.due.currency);
-    return b.due.paidAt ? `${amount}, ${b.priceKey ? 'paid at the location' : 'paid outside the site'}` : b.status === 'CANCELLED' ? `${amount}, not paid` : toPayText(amount);
-  }
-  if (b.fromPackage) return 'Paid with a slot from a package';
-  if (b.fromMembership) return 'Included in membership';
-  if (!b.priceKey) return 'Free';
-  const amount = priceName(b.priceKey);
-  // Never paid: still waiting, or called off before it was.
-  if (b.status === 'PENDING_PAYMENT' || b.status === 'PENDING_APPROVAL') return amount ? `${amount}, not paid yet` : 'Not paid yet';
-  if (b.cancelReason && UNPAID.includes(b.cancelReason) && !b.needsRefund && !b.refundedAt) return amount ? `${amount}, not paid` : 'Not paid';
-  // Staff who book for a client take the money themselves: never shown as if it was paid here.
-  if (b.staffMade) return amount ? `${amount}, not paid online` : 'Not paid online';
-  return amount ?? 'Paid';
+/** A part went back: how much, and what is left to give back while a refund is owed. The amount alone when what they paid isn't known. */
+export function partRefundText(b: BookingAdminDetail): string | null {
+  if (!b.partRefund) return null;
+  const {amountMinor, currency} = b.partRefund;
+  const paid = b.due ?? b.paidOnline;
+  const left = paid && paid.currency === currency ? paid.amountMinor - amountMinor : 0;
+  if (left <= 0) return formatMoney(amountMinor, currency);
+  return `${formatMoney(amountMinor, currency)} of ${formatMoney(paid!.amountMinor, currency)}${b.needsRefund ? `. Still to give back: ${formatMoney(left, currency)}` : ''}`;
 }
 
 /** What cancelling it means for the money; null = nothing. */
 export function refundNote(b: BookingAdminRow): string | null {
   if (b.refundedAt || b.payUntil) return null;
   if (b.due) return b.due.paidAt ? 'They paid you directly, so you will owe them a refund: give it back the way they paid.' : null;
-  return b.priceKey && !b.staffMade ? `They paid online, so you will owe them a refund. ${REFUND_HOW}` : null;
+  return b.priceKey && !b.staffMade ? `They paid online, so you will owe them a refund: send the money back yourself once this is cancelled. ${REFUND_WAY}` : null;
 }
 
 /** In a booking's drawer: a payment at the location, marked as made (or taken back). */

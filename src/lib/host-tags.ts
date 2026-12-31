@@ -21,6 +21,16 @@ export interface TagInput {
   people: number[];
 }
 
+/** What a tag's end would change. */
+export interface TagUses {
+  /** Services whose questions or matching change. */
+  services: number;
+  /** Automations that are on and look at its answer (or at a question that goes with it). */
+  automations: number;
+  /** Of those, the ones for everybody who did NOT answer it: they are switched off, or they would go to everybody. */
+  off: number;
+}
+
 /** Nobody has the tags asked for: anyone of the service then, or a message in place of the times. */
 export const NOBODY = ['ANYONE', 'MESSAGE'] as const;
 export type Nobody = (typeof NOBODY)[number];
@@ -45,6 +55,9 @@ export interface MatchDetail {
 
 /** One name as another: how an answer finds its tag. Pure. */
 export const sameTag = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** A kind inside a sentence: "Skill" → "skill", but "MBA" stays "MBA". Pure. */
+export const kindWords = (kind: string) => kind.replace(/\S+/g, word => (/\p{Lu}.*\p{Lu}/u.test(word) && word === word.toUpperCase() ? word : word.toLowerCase()));
 
 /** Tags by kind, in the order they came. Pure. */
 export function byKind<T extends {kind: string}>(tags: readonly T[]): {kind: string; tags: T[]}[] {

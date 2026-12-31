@@ -1,3 +1,4 @@
+import {scopeOf} from '../platform/auth/codenames';
 import type {HostPageAppointment} from './booking';
 
 /**
@@ -5,6 +6,9 @@ import type {HostPageAppointment} from './booking';
  * reaches). A team's public page is `/team/<slug>/`. The words on screen say "team"; the code says group, as the tables do.
  */
 export const GROUP_LIMITS = {groups: 50, members: 100, name: 60, slug: {min: 3, max: 60}, text: 500, pageServices: 50} as const;
+
+/** Does a role with `codenames` let people host? As the server decides it (`CAN_HOST`, src/server/host-people.ts). Pure. */
+export const mayHost = (codenames: readonly string[]): boolean => scopeOf(new Set(codenames), 'site:booking:read') !== 'none';
 
 export interface GroupMember {
   userId: number;

@@ -414,6 +414,7 @@ async function tellOwner(db: PrismaClient, subs: Disabled[]): Promise<void> {
         'Booking events are not sent to it until you turn it back on. Check the receiver, then turn the webhook on in your dashboard (Webhooks).',
       ].join('\n'),
       path: '/dashboard/webhooks',
+      button: 'See your webhooks',
     }).catch(error => console.warn(`[webhooks] notice for webhook ${sub.id} not sent: ${(error as Error).message}`.slice(0, 300)));
   }
 }

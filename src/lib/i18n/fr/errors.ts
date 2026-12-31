@@ -119,7 +119,7 @@ export const errors: Same<typeof source> = {
 
   'err.noList': 'Il n’y a pas de liste d’attente ici.',
   'err.dayPassed': 'Ce jour est déjà passé.',
-  'err.timesFree': 'Il y a déjà un créneau libre ces jours-là. Choisissez-le dans le calendrier.',
+  'err.timesFree': 'Choisissez un créneau dans le calendrier, ou ici seulement des jours complets. Jours avec des créneaux libres : {days}',
   'err.listFull': 'La liste d’attente est complète. Réessayez un autre jour.',
   'err.noCalls': 'Les appels ne sont pas possibles ici pour le moment.',
   'err.nobodyFree': 'Personne n’est disponible en ce moment. Choisissez plutôt un créneau.',

@@ -55,7 +55,7 @@ export function YourMembership() {
               <span className="list-row-title">{m.name}</span>
               <span className="list-row-sub">{membershipDate(m, formatDay)}</span>
             </span>
-            <Badge tone={STATES[m.state].tone}>{STATES[m.state].word}</Badge>
+            <Badge tone={STATES[m.state].tone}>{m.trial ? 'Free trial' : STATES[m.state].word}</Badge>
             {(m.state === 'open' || m.state === 'past_due') && (
               <Button variant="secondary" size="sm" onClick={() => ask(m)} aria-label={`Cancel ${m.name}`}>
                 Cancel
@@ -99,7 +99,8 @@ export function MembershipNotice() {
   if (!open.length) return null;
   const line = (m: Mine) => {
     const left = m.services.filter(s => s.left !== null).map(s => `${s.title}: ${slotsLeft(s.left!, s.visits!)} this month`);
-    return `${m.name}. ${membershipDate(m, formatDay)}${left.length ? ` ${left.join(', ')}.` : ''}`;
+    const late = m.state === 'past_due' ? `The last payment failed.${m.slots ? ' New slots come once it goes through.' : ''} ` : '';
+    return `${m.name}. ${late}${membershipDate(m, formatDay)}${left.length ? ` ${left.join(', ')}.` : ''}`;
   };
   return (
     <Notice

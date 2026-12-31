@@ -56,7 +56,7 @@ import {type ManagedPart, withoutLocked} from '../../lib/managed';
 import {choiceKey, keepChoices, type OwnTexts} from '../../lib/own-texts';
 import {slugify} from '../../lib/slug';
 import {checkPool, PoolEditor, poolPayload, type PoolRow, poolRows} from '../pool-editor';
-import {browserTimeZone, meetingsReadyQuery, combosQuery, pricesQuery, scheduleQuery, schedulesQuery, videoRoomQuery, waitingServicesQuery} from '../queries';
+import {appointmentQuery, browserTimeZone, meetingsReadyQuery, combosQuery, pricesQuery, scheduleQuery, schedulesQuery, videoRoomQuery, waitingServicesQuery} from '../queries';
 import {weekendNeeds} from '../../lib/booking-window';
 import {matchQuery} from '../tag-api';
 import {useHostChoices} from '../team-api';
@@ -82,6 +82,7 @@ import {
   InfoTip,
   LoadingBlock,
   Notice,
+  NotNewest,
   RadioCards,
   ReadOnlyBadge,
   ReadOnlyFields,
@@ -89,6 +90,7 @@ import {
   Select,
   useConfirm,
   useForm,
+  useLeaveGuard,
   useToast,
 } from '../ui';
 
@@ -159,19 +161,26 @@ const pinPayload = (text: string) => {
   return read && 'pin' in read ? {pin: read.pin} : {};
 };
 
+/** What is wrong with one location, and in which of its fields. */
+function placeProblem(p: Place): {field: 'kind' | 'value' | 'pin'; message: string} | null {
+  if (!p.kind) return {field: 'kind', message: 'Choose where it happens.'};
+  const value = p.value.trim();
+  if (p.kind === 'IN_PERSON' && (!value || value.length > L.locationText)) {
+    return {field: 'value', message: `Add the address for an in-person location (at most ${L.locationText} characters).`};
+  }
+  if (p.kind === 'IN_PERSON' && p.pin.trim() && 'problem' in parsePin(p.pin)) return {field: 'pin', message: 'Check the map pin, or leave it empty.'};
+  if (p.kind === 'IN_PERSON' && pinInDoubt(p)) return {field: 'pin', message: 'The address changed: remove its map pin, or keep it.'};
+  if (p.kind === 'PHONE_HOST' && !normalizePhone(value)) return {field: 'value', message: 'Add the number to call with its country code, like +44 20 7946 0000.'};
+  if (p.kind === 'LINK' && (value.length > L.url || httpsUrl('x')(value) !== null || !value)) return {field: 'value', message: 'The meeting link must be an https:// link.'};
+  return null;
+}
+
 /** The same checks as `parseLocations` on the server. */
 function checkPlaces(list: Place[]): string | null {
   if (list.length < 1 || list.length > L.locations) return `Add 1 to ${L.locations} locations.`;
   for (const p of list) {
-    if (!p.kind) return 'Choose where it happens.';
-    const value = p.value.trim();
-    if (p.kind === 'IN_PERSON' && (!value || value.length > L.locationText)) {
-      return `Add the address for an in-person location (at most ${L.locationText} characters).`;
-    }
-    if (p.kind === 'IN_PERSON' && p.pin.trim() && 'problem' in parsePin(p.pin)) return 'Check the map pin, or leave it empty.';
-    if (p.kind === 'IN_PERSON' && pinInDoubt(p)) return 'The address changed: remove its map pin, or keep it.';
-    if (p.kind === 'PHONE_HOST' && !normalizePhone(value)) return 'Add the number to call with its country code, like +44 20 7946 0000.';
-    if (p.kind === 'LINK' && (value.length > L.url || httpsUrl('x')(value) !== null || !value)) return 'The meeting link must be an https:// link.';
+    const problem = placeProblem(p);
+    if (problem) return problem.message;
   }
   const keys = list.map(p => `${p.kind}|${p.kind && LOCATION_HAS_VALUE.has(p.kind) ? (p.kind === 'PHONE_HOST' ? normalizePhone(p.value) : p.value.trim()) : ''}`);
   if (new Set(keys).size !== keys.length) return 'Add each location once.';
@@ -269,7 +278,7 @@ const EMPTY = {
   /** '' = every host joins. */
   chooseMin: '',
   chooseMax: '',
-  /** '' = one visit at a time. */
+  /** '' = one booking at a time. */
   seriesMax: '',
   /** The ids of the services it can be combined with: '3,8'. */
   combos: '',
@@ -612,6 +621,8 @@ export function AppointmentDrawer({
   const [tried, setTried] = useState(false);
   /** Counts up each time the drawer is filled: what it holds then is what "changed" is measured from. */
   const [filled, setFilled] = useState(0);
+  /** Counts up when the newest copy was asked for: the form is filled again from it. */
+  const [newest, setNewest] = useState(0);
   const [week, setWeek] = useState<Range[][]>(DEFAULT_WEEK);
   const [hoursOpen, setHoursOpen] = useState(false);
   const [overrides, setOverrides] = useState<Override[]>([]);
@@ -667,6 +678,8 @@ export function AppointmentDrawer({
 
   // Fill the drawer each time it opens (create: defaults; edit: the saved appointment).
   const openedFor = useRef<number | 'new' | null>(null);
+  /** The `updatedAt` of the copy the form was filled from: a save says so, and is refused when somebody saved since. */
+  const seen = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!open) {
       openedFor.current = null;
@@ -676,6 +689,7 @@ export function AppointmentDrawer({
     const target = isNew ? 'new' : editing!.id;
     if (openedFor.current === target) return;
     openedFor.current = target;
+    seen.current = isNew ? undefined : editing!.updatedAt;
     setTried(false);
     setArrayServer({});
     setFilled(n => n + 1);
@@ -723,7 +737,7 @@ export function AppointmentDrawer({
       setStep(2);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editing, isNew]);
+  }, [open, editing, isNew, newest]);
 
   const v = form.values;
   const content = JSON.stringify([
@@ -848,6 +862,10 @@ export function AppointmentDrawer({
     const [unit, max] = v.windowKind === 'WEEKDAYS' ? ['weekdays', L.windowWeekdays] : ['days', L.bookingWindowDays.max];
     return String(v.bookingWindowDays).trim() ? `People can book ${L.bookingWindowDays.min} to ${max} ${unit} ahead.` : `Say how many ${unit} ahead people can book.`;
   };
+
+  /** The first location that is wrong, once that is said: its own field is marked and gets the focus. */
+  const wrongPlace = err('locations') ? places.find(p => placeProblem(p)) : undefined;
+  const wrongAt = (p: Place, field: 'kind' | 'value') => (p === wrongPlace && placeProblem(p)?.field === field) || undefined;
 
   /** A field a rule says no to, whether it shows or not. */
   const broken = (name: keyof typeof RULES) => (RULES[name] as readonly ((value: string) => string | null)[]).some(rule => rule(String(v[name])) !== null);
@@ -991,7 +1009,7 @@ export function AppointmentDrawer({
 
   const save = useMutation({
     mutationFn: async (body: Partial<AppointmentPayload>): Promise<{appointment: AppointmentAdmin; places?: (PlaceChange & {bookings: number})[]}> => {
-      if (editing) return bookingApi.updateAppointment(editing.id, body);
+      if (editing) return bookingApi.updateAppointment(editing.id, {...body, seen: seen.current});
       if (!firstHours) return bookingApi.createAppointment(body as AppointmentPayload);
       // The service first: when it can't be saved, no schedule is left behind.
       const made = await bookingApi.createAppointment(body as AppointmentPayload);
@@ -1049,6 +1067,22 @@ export function AppointmentDrawer({
     },
   });
 
+  // Somebody saved it meanwhile: what is typed here stays to be read until they ask for the newest.
+  const [reloading, setReloading] = useState(false);
+  const loadNewest = async () => {
+    setReloading(true);
+    try {
+      await queryClient.fetchQuery({...appointmentQuery(editing!.id), staleTime: 0});
+      // Filled again, as when it opens, once the answer is drawn.
+      openedFor.current = null;
+      setTimeout(() => setNewest(n => n + 1));
+    } catch {
+      toast.danger('The newest could not load. Try again.');
+    } finally {
+      setReloading(false);
+    }
+  };
+
   const next = () => {
     setTried(true);
     // Shows what is wrong. Only this step's own fields hold it up: one of the next step isn't here to be put right.
@@ -1093,16 +1127,22 @@ export function AppointmentDrawer({
     else submit();
   };
 
-  const close = () => {
-    if (save.isPending) return;
-    if (readOnly || loading || loadError || !changed) return onClose();
-    void confirm({
-      title: isNew ? 'Leave without saving?' : 'Leave without saving your changes?',
+  const mayLeave = () =>
+    confirm({
+      title: 'Leave without saving?',
       body: isNew ? 'What you filled in is lost.' : 'What you changed is lost. It stays as it was saved last.',
       confirmLabel: 'Don’t save',
       cancelLabel: 'Keep editing',
-    }).then(ok => ok && onClose());
+    });
+  const close = () => {
+    if (save.isPending) return;
+    if (readOnly || loading || loadError || !changed) return onClose();
+    void mayLeave().then(ok => ok && onClose());
   };
+  // Back, a link or a reload while there are changes: asked as well. Closing it (saved or not) only shuts the drawer, so nothing asks twice.
+  const unsaved = open && openedFor.current !== null && !readOnly && !loading && !loadError && changed;
+  // Another tab of the same screen keeps the drawer: it goes too.
+  useLeaveGuard(unsaved, onClose, mayLeave);
 
   // ---- editors ----
   const setQuestion = (key: number, patch: Partial<Question>) =>
@@ -1129,7 +1169,7 @@ export function AppointmentDrawer({
     });
 
   const hostOptions = useMemo(() => {
-    const list = (hosts.data?.users ?? []).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}));
+    const list = (hosts.data?.users ?? []).filter(u => u.canHost !== false).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}));
     const current = editing?.host;
     if (current && !list.some(o => o.value === String(current.id))) list.unshift({value: String(current.id), label: current.name});
     if (hosts.data && viewerId && isNew && !list.some(o => o.value === String(viewerId))) list.unshift({value: String(viewerId), label: me.data?.viewer.name || 'You'});
@@ -1152,6 +1192,8 @@ export function AppointmentDrawer({
   const linked = schedules.data?.items.find(item => String(item.id) === scheduleId);
   /** Weekend hours a short window doesn't always reach: how far ahead it should be. One host: a team has its own hours each. */
   const openDays = scheduleId ? (scheduleHours.data?.schedule.weeklyHours.map(h => h.weekday) ?? []) : week.flatMap((ranges, d) => (ranges.length ? [d] : []));
+  /** Every day they chose is over, where its hours are. */
+  const datesOver = v.windowKind === 'DATES' && Boolean(v.bookingUntil) && String(v.bookingUntil) < new Intl.DateTimeFormat('en-CA', {timeZone: linked?.timezone ?? String(v.timezone)}).format(new Date());
   const weekend = !pooled && v.windowKind !== 'DATES' && /^[1-9]\d{0,2}$/.test(String(v.bookingWindowDays)) ? weekendNeeds(openDays, Number(v.bookingWindowDays), v.windowKind === 'WEEKDAYS') : null;
 
   const oneTimePrices = (prices.data?.prices ?? []).filter(p => p.interval === 'one_time');
@@ -1263,7 +1305,7 @@ export function AppointmentDrawer({
           </span>
         </legend>
         <Locked when={lock('places')}>
-        <ol className="questions-list" data-invalid={err('locations') ? true : undefined}>
+        <ol className="questions-list" data-invalid={err('locations') && !wrongPlace ? true : undefined}>
           {places.map((p, i) => (
             <li key={p.key} className="question-row">
               {places.length > 1 && (
@@ -1296,6 +1338,7 @@ export function AppointmentDrawer({
                       setPlace(p.key, {kind: e.target.value as LocationKind});
                     }}
                     options={[...(p.kind ? [] : [{value: '', label: 'Choose where'}]), ...LOCATION_KINDS.map(kind => ({value: kind, label: PLACE_CHOICES[kind]}))]}
+                    aria-invalid={wrongAt(p, 'kind')}
                     aria-describedby={`loc-${p.key}-hint`}
                   />
                 </div>
@@ -1303,7 +1346,7 @@ export function AppointmentDrawer({
                   <div className="field">
                     <label htmlFor={`loc-${p.key}-value`}>{VALUE_LABELS[p.kind]}</label>
                     {p.kind === 'IN_PERSON' ? (
-                      <textarea id={`loc-${p.key}-value`} rows={2} value={p.value} maxLength={L.locationText + 20} placeholder={VALUE_PLACEHOLDERS[p.kind]} onBlur={() => !p.pinFor.trim() && setPlace(p.key, {pinFor: p.value})} onChange={e => setPlace(p.key, {value: e.target.value})} />
+                      <textarea id={`loc-${p.key}-value`} rows={2} value={p.value} maxLength={L.locationText + 20} placeholder={VALUE_PLACEHOLDERS[p.kind]} aria-invalid={wrongAt(p, 'value')} aria-describedby={wrongAt(p, 'value') && 'f-locations-error'} onBlur={() => !p.pinFor.trim() && setPlace(p.key, {pinFor: p.value})} onChange={e => setPlace(p.key, {value: e.target.value})} />
                     ) : (
                       <input
                         id={`loc-${p.key}-value`}
@@ -1311,6 +1354,8 @@ export function AppointmentDrawer({
                         maxLength={p.kind === 'LINK' ? L.url + 20 : 40}
                         inputMode={p.kind === 'LINK' ? 'url' : 'tel'}
                         placeholder={VALUE_PLACEHOLDERS[p.kind]}
+                        aria-invalid={wrongAt(p, 'value')}
+                        aria-describedby={wrongAt(p, 'value') && 'f-locations-error'}
                         onChange={e => setPlace(p.key, {value: e.target.value})}
                       />
                     )}
@@ -1331,7 +1376,7 @@ export function AppointmentDrawer({
           ))}
         </ol>
         {err('locations') && (
-          <p className="field-error editor-error" role="alert" tabIndex={-1}>
+          <p className="field-error editor-error" id="f-locations-error" role="alert" tabIndex={-1}>
             {err('locations')}
           </p>
         )}
@@ -1497,7 +1542,7 @@ export function AppointmentDrawer({
                 onMode={mode => form.set('rrMode', mode)}
                 pool={pool}
                 setPool={setPool}
-                people={hosts.data?.users ?? []}
+                people={(hosts.data?.users ?? []).filter(u => u.canHost !== false || pool.some(p => p.userId === u.id))}
                 places={places.flatMap(p => p.kind || [])}
                 loading={hosts.isPending}
                 error={err('hosts') ?? err('chooseMin') ?? err('chooseMax') ?? err('rrMode')}
@@ -1826,6 +1871,7 @@ export function AppointmentDrawer({
             </Field>
           </div>
         )}
+        {datesOver && !err('bookingUntil') && <Notice tone="warning">These dates have passed, so nobody can book.</Notice>}
         <div className="form-grid">
           <div className="field" data-invalid={err('minNotice') ? '' : undefined}>
             <div className="field-label-row">
@@ -2080,7 +2126,7 @@ export function AppointmentDrawer({
           <Checkbox label="Clients can cancel online" checked={Boolean(v.allowCancel)} onChange={on => form.set('allowCancel', on)} />
           <Checkbox label="Clients can move their booking online" checked={Boolean(v.allowMove)} onChange={on => form.set('allowMove', on)} />
           {Boolean(v.allowMove) && (
-            <Field id="f-movePastDays" label="Let clients move a visit that has passed" error={err('movePastDays')} hint={v.movePastDays === '0' ? 'For somebody who forgot and wants to come another day.' : 'Not a paid one, one that was recorded, nor one you marked as a no-show.'}>
+            <Field id="f-movePastDays" label="Let clients move a booking that has passed" error={err('movePastDays')} hint={v.movePastDays === '0' ? 'For somebody who forgot and wants to come another day.' : 'Not a paid one, one that was recorded, nor one you marked as a no-show.'}>
               <Select {...fld('movePastDays')} options={MOVE_PAST_DAYS.map(n => ({value: String(n), label: n ? `Up to ${n} ${n === 1 ? 'day' : 'days'} after` : 'No'}))} />
             </Field>
           )}
@@ -2254,6 +2300,7 @@ export function AppointmentDrawer({
     <Drawer
       open={open}
       onClose={close}
+      ownCloseCheck
       dismissible={!save.isPending}
       title={readOnly ? (editing?.title ?? 'Appointment') : isNew ? (template ? 'New template' : 'New appointment') : isTemplate ? 'Edit template' : 'Edit appointment'}
       description={
@@ -2263,6 +2310,8 @@ export function AppointmentDrawer({
           ? 'Nobody books a template. What you lock is the same on every host’s copy; a change here reaches them all.'
           : isNew
           ? 'Two short steps. Nobody can book it until you go live.'
+          : loading || loadError
+          ? undefined
           : editing?.status === 'LIVE'
             ? 'It is live: changes show on the booking page at once.'
             : 'It is a draft: nobody can book it yet.'
@@ -2291,7 +2340,12 @@ export function AppointmentDrawer({
               <div className="form-stack">
                 {(!isNew || step === 2) && requiredStep}
                 {(!isNew || step === 3) && optionalStep}
-                {saveFailed && <ErrorNote error={save.error!} />}
+                {saveFailed &&
+                  (editing && save.error instanceof ApiError && save.error.code === 'changed' ? (
+                    <NotNewest error={save.error} pending={reloading} onLoad={() => void loadNewest()} />
+                  ) : (
+                    <ErrorNote error={save.error!} />
+                  ))}
               </div>
             </ReadOnlyFields>
           </>

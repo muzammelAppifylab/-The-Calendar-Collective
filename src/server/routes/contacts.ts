@@ -101,7 +101,7 @@ export const contactRoutes = new Hono()
       return outcome.refused === 'upcoming'
         ? c.json(problem('has_upcoming', 'This client has a booking or a ticket still to come. Cancel it first.'), 409)
         : outcome.refused === 'prepaid'
-        ? c.json(problem('has_visits', 'This client still has prepaid visits. Refund their package first, on Payments, Packages.'), 409)
+        ? c.json(problem('has_visits', 'This client still has prepaid slots. Refund their package first, on Payments, Packages.'), 409)
         : c.json(problem('refund_owed', 'This client is still owed a refund. Refund them and mark it as refunded first.'), 409);
     }
     // Their name leaves the hosts' Google calendars too.

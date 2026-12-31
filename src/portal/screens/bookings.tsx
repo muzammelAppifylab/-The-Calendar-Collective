@@ -1,14 +1,14 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Link, useNavigate, useSearch} from '@tanstack/react-router';
-import {type FormEvent, Fragment, useEffect, useState} from 'react';
+import {type FormEvent, Fragment, useEffect, useRef, useState} from 'react';
 
-import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminDetail, type BookingAdminRow, type BookingAnswer, type BookingNeed, DATE_RE, type Utm} from '../../lib/booking';
+import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminDetail, type BookingAdminRow, type BookingAnswer, type BookingNeed, DATE_RE, joinOpen, type Utm} from '../../lib/booking';
 import {UTM_KEYS} from '../../lib/booking-page';
 import {splitName} from '../../lib/contact-import';
 import {CONTACT_LIMITS} from '../../lib/contacts';
 import type {KeptState} from '../../lib/recordings';
 import {REFUND_HOW} from '../../lib/sales';
-import {bulkChoices} from '../../lib/bulk-bookings';
+import {bulkChoices, cancelTellsAll} from '../../lib/bulk-bookings';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {
@@ -44,7 +44,7 @@ import {BookingCalendar} from './booking-calendar';
 import {ChangePlace, MessageClient, PLACE_WORDS} from './booking-client';
 import {CorrectEmail} from './booking-email';
 import {CancelAsk} from './cancel-email';
-import {PayAtLocation, paymentText, refundNote} from './booking-pay';
+import {partRefundText, PayAtLocation, paymentText, refundNote} from './booking-pay';
 import {BookingGuests, WhoCame} from './booking-guests';
 import {BookingRatingCard} from './ratings';
 import {BookingVisits} from './booking-visits';
@@ -360,9 +360,22 @@ export function Bookings() {
     return price ? formatMoney(price.amountCents, price.currency) : null;
   };
 
-  const paymentOf = (b: Row) => paymentText(b, priceName);
+  const paymentOf = (b: Row | BookingAdminDetail) => paymentText(b, priceName, 'paidOnline' in b ? b.paidOnline : undefined);
 
-  const setViewing = (id: number | null) => void navigate({to: '/bookings', search: {...params, booking: id ?? undefined}, replace: true});
+  // Opening one is a step of its own, so Back returns to the list. Closing it takes that step back (asked of the entry they
+  // are on now); one opened by a link has no list behind it. Going on to another is no step.
+  const closedAt = useRef(0);
+  const setViewing = (id: number | null) => {
+    const opened = Boolean((window.history.state as {bookingOpened?: boolean} | null)?.bookingOpened);
+    if (id === null && opened) {
+      // Going back takes a moment: a second press never leaves the list.
+      if (Date.now() - closedAt.current < 500) return;
+      closedAt.current = Date.now();
+      return window.history.back();
+    }
+    closedAt.current = 0;
+    void navigate({to: '/bookings', search: {...params, booking: id ?? undefined}, replace: id === null || viewing !== null, state: {bookingOpened: id !== null && (viewing === null || opened)}});
+  };
 
   const [creating, setCreating] = useState(false);
   const [again, setAgain] = useState<BookFor | null>(null);
@@ -413,16 +426,21 @@ export function Bookings() {
     let reason = '';
     // Left alone: as the service says.
     let emailClient: boolean | undefined;
+    const everybody = cancelTellsAll(b, Date.now());
+    const alone = b.everybodyEmailed ? ' It has started, so nobody who comes is emailed: tell them yourself.' : ' The client has no email address, so tell them yourself.';
     void confirm({
       title: `Cancel ${b.invitee.name}'s booking?`,
       body: (
         <>
-          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others.${b.invitee.email ? '' : ' The client has no email address, so tell them yourself.'}`}
+          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others.${b.invitee.email || everybody ? '' : alone}`}
           {refundNote(b) && ` ${refundNote(b)}`}
+          {b.fromPackage && ' The slot they booked with goes back to their package if they can still use it.'}
           <CancelAsk
             id="staff-cancel-reason"
-            reachable={Boolean(b.invitee.email)}
-            start={b.appointment.notifyCancelled}
+            everybody={everybody}
+            reachable={Boolean(b.invitee.email) || everybody}
+            // A poll's people are told unless the box is unticked.
+            start={everybody || b.appointment.notifyCancelled}
             owed={refundNote(b) && 'You will owe them a refund, and they won’t be told. Let them know yourself.'}
             onReason={text => (reason = text)}
             onChange={on => (emailClient = on)}
@@ -445,6 +463,7 @@ export function Bookings() {
         <>
           {`${b.appointment.title}, ${formatWhen(b.startsAt)}. Everyone booked on it is cancelled. The time can then be booked again: add time off if nobody is there.`}
           {b.priceKey && ' Whoever has paid is owed a refund: send it back the way they paid.'}
+          {b.fromPackage && ' Whoever booked with a slot gets it back in their package, if they still have it.'}
           <CancelAsk
             many
             id="session-cancel-reason"
@@ -534,9 +553,9 @@ export function Bookings() {
 
   const myId = me.data?.viewer.id;
   const cancellable = (b: Row) => b.status === 'CONFIRMED' && Date.parse(b.endsAt) > now;
-  // The platform meeting opens from 15 minutes before the start until the end, for its hosts (the server's rule).
+  // The platform meeting opens from `JOIN_MINUTES` before the start until the end, for its hosts (the server's rule).
   const canStart = (b: Row) =>
-    b.platformMeeting && Date.parse(b.startsAt) - 15 * 60_000 <= now && Date.parse(b.endsAt) > now && (!b.hosts.length || b.hosts.some(h => h.id === myId));
+    b.platformMeeting && joinOpen(b, now) && Date.parse(b.endsAt) > now && (!b.hosts.length || b.hosts.some(h => h.id === myId));
   const bookAgain = (b: Row) => {
     setViewing(null);
     setAgain({
@@ -922,7 +941,7 @@ export function Bookings() {
     return [
       ...(price ? [{label: 'Price', value: paymentOf(b)}] : []),
       ...(b.needsRefund ? [{label: 'Refund owed', value: `${b.due ? 'Give it back the way they paid.' : REFUND_HOW} Then mark it as refunded.`}] : []),
-      ...(b.partRefund ? [{label: 'Given back', value: `${formatMoney(b.partRefund.amountMinor, b.partRefund.currency)} of what they paid`}] : []),
+      ...(b.partRefund ? [{label: 'Given back', value: partRefundText(b)}] : []),
       ...(b.refundedAt ? [{label: 'Refunded', value: when(b.refundedAt)}] : []),
     ];
   };

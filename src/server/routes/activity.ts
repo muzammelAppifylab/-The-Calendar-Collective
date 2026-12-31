@@ -2,7 +2,7 @@ import type {Context} from 'hono';
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {ACTIVITY_KINDS, ACTIVITY_PERIODS, ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod, type ActivityRow, isActivityKind, isActivityPeriod} from '../../lib/activity';
+import {ACTIVITY_KINDS, ACTIVITY_PERIODS, ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod, type ActivityRow, isActivityKind, isActivityPeriod, withoutTags} from '../../lib/activity';
 import {CORE} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
@@ -80,7 +80,7 @@ function targetOf(row: {targetType: string | null; targetId: string | null; meta
 /** A webhook by its host only: the rest of its address is often a secret. An email's subject without its `{{tags}}`. */
 const shown = (r: Named): string | null => {
   if (!r.name) return null;
-  if (r.type !== 'webhook') return r.name.replace(/\{\{[^{}]*\}\}/g, '…');
+  if (r.type !== 'webhook') return withoutTags(r.name);
   try {
     return new URL(r.name).host;
   } catch {

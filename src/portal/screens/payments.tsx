@@ -206,7 +206,7 @@ function PriceDrawer({open, providerName, onClose}: {open: boolean; providerName
         <input {...form.field('currency')} maxLength={3} autoComplete="off" />
       </Field>
       <FormGroup title="Key" summary={form.values.key.trim() || keyFrom(form.values.name) || 'Made from the name'} invalid={Boolean(form.error('key'))}>
-        <Field id="f-key" label="Key" optional hint="Services charge a price by its key. To replace a price you stopped selling, give the new one the same key." error={form.error('key')}>
+        <Field id="f-key" label="Key" optional hint="Appointments charge a price by its key. To replace a price you stopped selling, give the new one the same key." error={form.error('key')}>
           <input {...form.field('key')} maxLength={63} autoComplete="off" placeholder={keyFrom(form.values.name)} />
         </Field>
       </FormGroup>
@@ -221,7 +221,7 @@ function PlatformPrices() {
   return (
     <Card
       title="Prices"
-      description="One-time prices a service or a package can charge. Tick one under Payment when you edit the service. To add one: in EzyStudio, open Payments, Products, Add product, and choose One-time."
+      description="One-time prices an appointment or a package can charge. Tick one under Payment when you edit the appointment. To add one, open the dashboard where you manage this site: Payments, then Products, then Add product, and choose One-time."
       flush={Boolean(prices.data?.prices.length)}>
         {prices.error && !prices.data ? (
           <Notice tone="warning">{prices.error instanceof Error ? prices.error.message : 'The prices can’t be read right now.'}</Notice>
@@ -239,7 +239,7 @@ function PlatformPrices() {
           />
         ) : (
           <EmptyState icon="credit-card" title="No prices yet">
-            Every service is free until you add one. It shows here in about a minute.
+            Every appointment is free until you add one. It shows here in about a minute.
           </EmptyState>
         )}
     </Card>
@@ -331,7 +331,7 @@ export function Payments() {
               onSelect: () =>
                 void confirm({
                   title: `Stop selling “${p.name}”?`,
-                  body: 'It can’t be put back on sale. Services that charge it take no new paid bookings until you add a price with the same key. Paid bookings stay paid.',
+                  body: 'It can’t be put back on sale. Appointments that charge it take no new paid bookings until you add a price with the same key. Paid bookings stay paid.',
                   confirmLabel: 'Stop selling',
                   pendingLabel: 'Stopping…',
                   action: () => archive.mutateAsync(p.id),
@@ -362,7 +362,7 @@ export function Payments() {
       {picked && (
         <Card
           title={`${picked.name} prices`}
-          description="One-time prices a service or a package can charge. Tick one under Payment when you edit the service."
+          description="One-time prices an appointment or a package can charge. Tick one under Payment when you edit the appointment."
           actions={
             canManage ? (
               <Button size="sm" variant="secondary" icon="plus" onClick={() => setDrawer(true)} disabled={!picked.ready}>
@@ -379,7 +379,7 @@ export function Payments() {
             busyKey={archive.isPending ? (archive.variables ?? null) : null}
             empty={
               <EmptyState icon="credit-card" title="No prices yet">
-                {canManage ? 'Add a price, then tick it on a service.' : 'The owner adds prices here.'}
+                {canManage ? 'Add a price, then tick it on an appointment.' : 'The owner adds prices here.'}
               </EmptyState>
             }
           />

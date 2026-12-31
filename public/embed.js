@@ -128,10 +128,29 @@
   });
 
   var overlay = null;
+  var frame = null;
+  // The page behind can't be reached with Tab while the popup is open.
+  var behind = [];
+  function hold() {
+    behind = Array.prototype.filter.call(document.body.children, function (el) {
+      return el !== overlay && !el.hasAttribute('inert');
+    });
+    behind.forEach(function (el) {
+      el.setAttribute('inert', '');
+    });
+  }
+  function release() {
+    behind.forEach(function (el) {
+      el.removeAttribute('inert');
+    });
+    behind = [];
+  }
   function close() {
     if (!overlay) return;
     overlay.style.setProperty('display', 'none');
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('message', onMessage);
+    release();
     pill.style.removeProperty('display');
     pill.focus();
   }
@@ -140,6 +159,11 @@
       event.preventDefault();
       close();
     }
+  }
+  // Escape pressed inside the calendar: its page says so (only this site's own frame is listened to).
+  function onMessage(event) {
+    if (event.origin !== origin || !frame || event.source !== frame.contentWindow) return;
+    if (event.data && event.data.type === 'calendar-embed:close') close();
   }
   function open() {
     if (!overlay) {
@@ -161,7 +185,7 @@
       });
       var box = document.createElement('div');
       css(box, {position: 'relative', width: 'min(760px, 100%)', height: 'min(720px, calc(100vh - 32px))'});
-      var frame = document.createElement('iframe');
+      frame = document.createElement('iframe');
       frame.src = frameSrc;
       frame.title = text;
       frame.setAttribute('allow', 'payment');
@@ -194,6 +218,8 @@
     overlay.style.setProperty('display', 'grid');
     pill.style.setProperty('display', 'none');
     document.addEventListener('keydown', onKey, true);
+    window.addEventListener('message', onMessage);
+    hold();
     var shutButton = overlay.querySelector('button');
     if (shutButton) shutButton.focus();
   }

@@ -96,6 +96,8 @@ export const AUTOMATION_LIMITS = {
   /** Services, hosts or lengths one condition may name. */
   conditionValues: 20,
   conditionText: 200,
+  /** Earlier names of a renamed answer that are still known. */
+  answerNames: 5,
   answerFallback: 80,
   /** Fixed addresses a site keeps. */
   addresses: 10,
@@ -114,6 +116,8 @@ export const VARIABLES = [
   {name: 'booking_url', label: 'Link to book again', sample: 'https://example.com/book/intro-call/'},
 ] as const;
 export type VariableName = (typeof VARIABLES)[number]['name'];
+/** As an email's template declares them: a link may stand in an `href`. */
+export const TEMPLATE_VARIABLES = VARIABLES.map(({name}) => (name === 'booking_url' ? {name, url: true} : {name}));
 const VARIABLE_NAMES: ReadonlySet<string> = new Set(VARIABLES.map(v => v.name));
 
 /** A booking's answer to one question of the service: `{{answer_12}}`. */
@@ -161,7 +165,8 @@ export type Condition =
   | {kind: 'price'; is: 'paid' | 'free'}
   | {kind: 'visit'; is: 'first' | 'again'}
   | {kind: 'booked_by'; is: 'client' | 'staff'}
-  | {kind: 'answer'; questionId: number; is: boolean; value: string}
+  /** `was`: the names this answer had before it was renamed; bookings made then keep them. */
+  | {kind: 'answer'; questionId: number; is: boolean; value: string; was?: string[]}
   /** They haven't pressed "Yes, I'm coming". */
   | {kind: 'not_coming'}
   /** They have no later booking. */
@@ -177,7 +182,7 @@ export const CONDITION_LABELS: Record<ConditionKind, string> = {
   length: 'It is this long',
   place: 'They meet here',
   price: 'It is paid or free',
-  visit: 'First visit, or came before',
+  visit: 'First appointment, or came before',
   booked_by: 'Who booked it',
   answer: 'Their answer to a question',
   not_coming: 'They haven’t said they are coming',
@@ -240,7 +245,8 @@ export function parseConditions(raw: unknown, one: boolean): {conditions: Condit
         if (!one) return {error: 'Answers can be checked for one appointment only.'};
         if (!id) return {error: 'Choose a question.'};
         if (!value || value.length > L.conditionText) return {error: `Write the answer to look for, at most ${L.conditionText} characters.`};
-        made = {kind: 'answer', questionId: id[0]!, is: v.is !== false, value};
+        const was = Array.isArray(v.was) ? v.was.filter((w): w is string => typeof w === 'string' && w !== '' && w.length <= L.conditionText).slice(-L.answerNames) : [];
+        made = {kind: 'answer', questionId: id[0]!, is: v.is !== false, value, ...(was.length ? {was} : {})};
         break;
       }
       case 'not_coming':
@@ -293,7 +299,7 @@ export function conditionsMet(conditions: readonly Condition[], f: ConditionFact
         return f.byStaff === (c.is === 'staff');
       case 'answer': {
         const said = f.answers.find(a => a.questionId === c.questionId);
-        const has = Boolean(said && (said.values?.some(v => same(v, c.value)) || same(said.value ?? '', c.value)));
+        const has = Boolean(said && [c.value, ...(c.was ?? [])].some(name => said.values?.some(v => same(v, name)) || same(said.value ?? '', name)));
         return has === c.is;
       }
       case 'not_coming':
@@ -316,7 +322,7 @@ export interface ConditionNames {
 
 const orList = (items: string[]) => (items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} or ${items.at(-1)}`);
 
-/** `only if it is their first visit and it is with Ana`; empty without conditions. */
+/** `only if it is their first appointment and it is with Ana`; empty without conditions. */
 export function describeConditions(conditions: readonly Condition[], names: ConditionNames): string {
   if (!conditions.length) return '';
   const say = (c: Condition): string => {
@@ -332,7 +338,7 @@ export function describeConditions(conditions: readonly Condition[], names: Cond
       case 'price':
         return c.is === 'paid' ? 'it has a price' : 'it is free';
       case 'visit':
-        return c.is === 'first' ? 'it is their first visit' : 'they came before';
+        return c.is === 'first' ? 'it is their first appointment' : 'they came before';
       case 'booked_by':
         return c.is === 'staff' ? 'staff booked it' : 'the client booked it';
       case 'answer':
@@ -376,7 +382,7 @@ export const READY_TEXTS: Record<'guest' | 'host', Record<Trigger, {subject: str
     ended: toGuest('Thank you: {{event}}', 'Thank you for coming to {{event}}.'),
     rescheduled: toGuest('Rescheduled: {{event}}', 'Your booking for {{event}} is now on {{when}}.', '{{location}}'),
     cancelled: toGuest('Cancelled: {{event}}', 'Your booking for {{event}} on {{when}} is cancelled.', again),
-    no_show: toGuest('We missed you: {{event}}', 'You were marked as not attending {{event}} on {{when}}.', again),
+    no_show: toGuest('We missed you: {{event}}', 'We missed you at {{event}} on {{when}}.', 'If something came up, you can book again any time.', '{{booking_url}}'),
     requested: toGuest('Request sent: {{event}}', 'Your request is with the host. It is not booked yet: you get an email as soon as they answer.'),
     approved: toGuest('Confirmed: {{event}}', 'Your booking is confirmed.', facts),
     declined: toGuest('Not booked: {{event}}', 'The host can’t take your request for {{event}} on {{when}}.', again),
@@ -400,10 +406,31 @@ export const READY_TEXTS: Record<'guest' | 'host', Record<Trigger, {subject: str
     guests_changed: toHost('Guest list changed'),
   },
 };
+/** What ours said before: a rule that still says it was never rewritten either. */
+const FORMER_BODIES: Partial<Record<Trigger, string>> = {
+  no_show: toGuest('', 'You were marked as not attending {{event}} on {{when}}.', again).body,
+};
+/** Which of our own texts for clients this is, untouched. */
+export const readyTrigger = (field: 'subject' | 'body', text: string): Trigger | undefined =>
+  TRIGGERS.find(trigger => READY_TEXTS.guest[trigger][field] === text || (field === 'body' && FORMER_BODIES[trigger] === text));
 /** One of our own texts for clients, untouched: every language has it already. */
-export const isReadyText = (field: 'subject' | 'body', text: string) => TRIGGERS.some(trigger => READY_TEXTS.guest[trigger][field] === text);
+export const isReadyText = (field: 'subject' | 'body', text: string) => readyTrigger(field, text) !== undefined;
 
 export const readyText = (trigger: Trigger, recipient: Recipient) => READY_TEXTS[recipient === 'guest' ? 'guest' : 'host'][trigger];
+
+/** The site's own rating email (`askRating`). */
+export const RATING_TEXT = {
+  subject: 'How was {{event}}?',
+  body: 'Hi {{invitee_first_name}},\n\nThank you for coming to {{event}}. How was it?\n\nIt takes a few seconds, and it helps us do better.',
+};
+
+/** What "Back to the standard text" fills in, by what the form says now; null: it is still one of ours, or it sends no email. */
+export function standardText({trigger, recipient, askRating, action, subject, body}: Pick<AutomationRule, 'trigger' | 'recipient' | 'askRating' | 'action' | 'subject' | 'body'>): {subject: string; body: string} | null {
+  if (action) return null;
+  const ours = askRating ? RATING_TEXT : readyText(trigger, recipient);
+  const kept = (field: 'subject' | 'body', text: string) => text === ours[field] || (recipient === 'guest' && !askRating && isReadyText(field, text));
+  return kept('subject', subject.trim()) && kept('body', body.trim()) ? null : ours;
+}
 
 /** One rule, as the Site API answers it. */
 export interface AutomationRule {
@@ -418,7 +445,7 @@ export interface AutomationRule {
   active: boolean;
   /** A client's "before it starts" email with a "Yes, I'm coming" button. */
   askAttending: boolean;
-  /** The site's rating email (Booking settings › Ratings): a "Rate your visit" button. Never set from here. */
+  /** The site's rating email (Booking settings › Ratings): a "Rate your appointment" button. Never set from here. */
   askRating: boolean;
   /** Recipient `address` only. */
   addressId: number | null;

@@ -86,7 +86,7 @@ function ConditionValue({id, value: c, choices, onChange}: {id: string; value: C
     case 'price':
       return <div className="field"><Select aria-label="Paid or free" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'paid' | 'free'})} options={[{value: 'paid', label: 'It has a price'}, {value: 'free', label: 'It is free'}]} /></div>;
     case 'visit':
-      return <div className="field"><Select aria-label="First visit or not" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'first' | 'again'})} options={[{value: 'first', label: 'It is their first visit'}, {value: 'again', label: 'They came before'}]} /></div>;
+      return <div className="field"><Select aria-label="First appointment or not" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'first' | 'again'})} options={[{value: 'first', label: 'It is their first appointment'}, {value: 'again', label: 'They came before'}]} /></div>;
     case 'booked_by':
       return <div className="field"><Select aria-label="Who booked it" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'client' | 'staff'})} options={[{value: 'client', label: 'The client booked it'}, {value: 'staff', label: 'Staff booked it'}]} /></div>;
     case 'answer': {
@@ -94,12 +94,12 @@ function ConditionValue({id, value: c, choices, onChange}: {id: string; value: C
       const options = question?.kind === 'checkbox' ? ['Yes', 'No'] : (question?.options ?? []);
       return (
         <div className="field">
-          <Select aria-label="Question" value={String(c.questionId)} onChange={e => onChange({...c, questionId: Number(e.target.value), value: ''})} options={choices.questions.map(q => ({value: String(q.id), label: q.label}))} />
+          <Select aria-label="Question" value={String(c.questionId)} onChange={e => onChange({...c, questionId: Number(e.target.value), value: '', was: undefined})} options={choices.questions.map(q => ({value: String(q.id), label: q.label}))} />
           <Select aria-label="Is or is not" value={c.is ? 'is' : 'not'} onChange={e => onChange({...c, is: e.target.value === 'is'})} options={[{value: 'is', label: 'is'}, {value: 'not', label: 'is not'}]} />
           {options.length ? (
-            <Select aria-label="Answer" value={c.value} onChange={e => onChange({...c, value: e.target.value})} options={[{value: '', label: 'Choose an answer'}, ...options.map(o => ({value: o, label: o}))]} />
+            <Select aria-label="Answer" value={c.value} onChange={e => onChange({...c, value: e.target.value, was: undefined})} options={[{value: '', label: 'Choose an answer'}, ...options.map(o => ({value: o, label: o}))]} />
           ) : (
-            <input aria-label="Answer" value={c.value} maxLength={L.conditionText} placeholder="The answer to look for" autoComplete="off" onChange={e => onChange({...c, value: e.target.value})} />
+            <input aria-label="Answer" value={c.value} maxLength={L.conditionText} placeholder="The answer to look for" autoComplete="off" onChange={e => onChange({...c, value: e.target.value, was: undefined})} />
           )}
         </div>
       );

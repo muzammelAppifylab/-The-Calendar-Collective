@@ -60,6 +60,8 @@ function ShareDrawer({id, readOnly, teams, onClose}: {id: number | null; readOnl
   const people = sameTeam ? (saved?.people ?? []) : (mine ?? []);
   const toggle = (host: number, on: boolean) => setHosts(current => (on ? [...current, host] : current.filter(x => x !== host)));
   const losing = saved ? saved.copies.filter(c => (forGroup ? !people.some(p => p.id === c.host.id) : !hosts.includes(c.host.id))) : [];
+  /** Newly ticked, with copies that stay: what their hosts wrote there is replaced. */
+  const locking = saved && saved.copies.length > losing.length ? MANAGED_PARTS.filter(p => locks.includes(p.part) && !saved.locks.includes(p.part)) : [];
   const fields = save.error instanceof ApiError ? save.error.fields : {};
 
   return (
@@ -85,7 +87,7 @@ function ShareDrawer({id, readOnly, teams, onClose}: {id: number | null; readOnl
           )}
         </>
       }>
-      {detail.error ? (
+      {detail.isLoadingError ? (
         <ErrorNote error={detail.error} title="The template could not load" />
       ) : !saved ? (
         <LoadingBlock rows={5} />
@@ -140,6 +142,9 @@ function ShareDrawer({id, readOnly, teams, onClose}: {id: number | null; readOnl
                   <Checkbox key={p.part} label={p.label} checked={locks.includes(p.part)} onChange={on => setLocks(current => (on ? [...current, p.part] : current.filter(x => x !== p.part)))} />
                 ))}
               </div>
+              {locking.length > 0 && !readOnly && (
+                <Notice tone="warning">{`Saving replaces what hosts set themselves on their copies with the template’s: ${locking.map(p => p.label).join('; ')}.`}</Notice>
+              )}
             </fieldset>
             {save.error && !Object.keys(fields).length && <ErrorNote error={save.error} title="Not saved" />}
           </div>
@@ -162,6 +167,11 @@ export function Templates({readOnly, teams, creating = false, onCreating}: {read
     setChosen(onCreating && next === 'new' ? null : next);
   };
   const [share, setShare] = useState<number | null>(null);
+  // Read anew each time: a save made on an older copy is refused.
+  const openTemplate = (id: number) => {
+    queryClient.removeQueries({queryKey: appointmentQuery(id).queryKey});
+    setForm(id);
+  };
   const editingId = typeof form === 'number' ? form : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
   const remove = useMutation({
@@ -183,7 +193,7 @@ export function Templates({readOnly, teams, creating = false, onCreating}: {read
       key: 'title',
       header: 'Template',
       cell: t => (
-        <button type="button" className="link-button cell-title" onClick={() => setForm(t.id)}>
+        <button type="button" className="link-button cell-title" onClick={() => openTemplate(t.id)}>
           {t.title}
         </button>
       ),
@@ -206,7 +216,7 @@ export function Templates({readOnly, teams, creating = false, onCreating}: {read
       actions: true,
       cell: t => {
         const items: MenuItem[] = [
-          {label: readOnly ? 'View' : 'Edit', icon: readOnly ? 'eye' : 'pencil', onSelect: () => setForm(t.id)},
+          {label: readOnly ? 'View' : 'Edit', icon: readOnly ? 'eye' : 'pencil', onSelect: () => openTemplate(t.id)},
           {label: readOnly ? 'Who has it' : 'Share with hosts', icon: 'users', onSelect: () => setShare(t.id)},
           ...(readOnly ? [] : (['separator', {label: 'Delete', icon: 'trash', danger: true, onSelect: () => void askRemove(t)}] satisfies MenuItem[])),
         ];
@@ -244,7 +254,7 @@ export function Templates({readOnly, teams, creating = false, onCreating}: {read
         readOnly={readOnly}
         editing={editingId !== null ? (editing.data?.appointment ?? null) : null}
         loading={editingId !== null && editing.isPending}
-        loadError={editingId !== null ? editing.error : null}
+        loadError={editingId !== null && editing.isLoadingError ? editing.error : null}
         teamId={teams[0]?.id}
         onClose={() => setForm(null)}
         onSaved={(appointment, created) => {

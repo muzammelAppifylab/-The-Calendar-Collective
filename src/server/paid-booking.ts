@@ -1,5 +1,5 @@
 import {googleCalendarUrl} from '../domain/ics';
-import {type BookingStatus, changesAllowed, entryNote} from '../lib/booking';
+import {type BookingStatus, changeKind, entryNote, joinsOnline} from '../lib/booking';
 import {afterBookingUrl, calendarWords, cleanUtm} from '../lib/booking-page';
 import {inLanguage, textsOf} from '../lib/own-texts';
 import type {PaidBooking} from '../lib/paid-booking';
@@ -47,6 +47,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
           capacity: true,
           allowCancel: true,
           allowMove: true,
+          cancelCutoffMin: true,
           calendarTitle: true,
           calendarText: true,
           confirmationRedirectUrl: true,
@@ -64,15 +65,16 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
   // The calendar entry is the booking's: in its language, as its emails.
   const {lang, t, own} = bookingLanguage(row.locale, settings);
   const words = calendarWords(inLanguage(a, lang), {client: a.capacity > 1 ? null : row.firstName, host: host || null});
-  const later = entryNote(a, t);
+  const later = entryNote(a, t, joinsOnline(location.kind), row.startsAt);
   return {
+    id: row.id,
     status: row.status as BookingStatus,
     cancelReason: row.cancelReason,
     needsRefund: row.needsRefund,
     startsAt: row.startsAt.toISOString(),
     endsAt: row.endsAt.toISOString(),
     timezone: row.timezone,
-    appointment: {title: row.appointment.title, ...textsOf(a.texts, ['title']), slug: row.appointment.slug, tag: row.appointment.tag, bookAgain: !a.oneOff, changes: changesAllowed(a) !== null},
+    appointment: {title: row.appointment.title, ...textsOf(a.texts, ['title']), slug: row.appointment.slug, tag: row.appointment.tag, bookAgain: !a.oneOff, changes: changeKind(a, row.startsAt) !== null},
     location: forInvitee(withPin(location, locationsOf(a)), confirmed, a.hideAddress),
     host: host || null,
     heldUntil: row.status === 'PENDING_PAYMENT' ? (row.holdExpiresAt?.toISOString() ?? null) : null,

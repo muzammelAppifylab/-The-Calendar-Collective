@@ -48,7 +48,8 @@ const begun = Boolean(booking && new Date(booking.startsAt).getTime() <= Date.no
 const kept = state === 'failed' && booking?.backPath && booking.heldUntil ? {back: booking.backPath, until: heldTime(new Date(booking.heldUntil), booking.timezone, t)} : null;
 
 const words: Record<typeof state, {title: string; lede: string}> = {
-  booked: {title: t('done.booked'), lede: `${t('outcome.paid', {amount})} ${t('done.sent')}`},
+  // Confirmed without this payment (by staff, or paid for by another one): it is owed back.
+  booked: {title: t('done.booked'), lede: refund ? `${t('outcome.notNeeded', {amount})}${refund}` : `${t('outcome.paid', {amount})} ${t('done.sent')}`},
   paid: {title: t('outcome.thanks'), lede: `${t('outcome.paid', {amount})}${renewsOn && ` ${t('outcome.renews', {date: renewsOn})}`}`},
   slot_taken: {
     title: t(begun ? 'outcome.cancelledTitle' : 'outcome.takenTitle'),

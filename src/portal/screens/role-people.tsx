@@ -1,13 +1,16 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useNavigate} from '@tanstack/react-router';
 import {useState} from 'react';
 
+import {mayHost} from '../../lib/groups';
 import {rules} from '../../lib/rules';
 import type {RoleRow} from '../../lib/types';
 import {api, ApiError, read} from '../api';
-import {usersQuery} from '../queries';
-import {inviteDate, roleInvitesQuery, roleMembersQuery, type RoleMember} from '../role-queries';
-import {useMe} from '../shared';
+import {leavingQuery, usersQuery} from '../queries';
+import {inviteDate, type RoleInviteRow, roleInvitesQuery, roleMembersQuery, type RoleMember} from '../role-queries';
+import {useMe, when} from '../shared';
 import {InviteLink} from './invite-user';
+import {Leaving} from './leaving';
 import {
   Button,
   Drawer,
@@ -22,7 +25,7 @@ import {
   useToast,
 } from '../ui';
 
-const EMAIL_RULES = {email: [rules.required('Enter an email address.'), rules.maxLength(254)]};
+const EMAIL_RULES = {email: [rules.required('Enter an email address.'), rules.email(), rules.maxLength(254)]};
 
 /**
  * One role's people: who has it (add / remove), and invitations (create, copy the one-time link,
@@ -32,6 +35,8 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
+  const navigate = useNavigate();
+  const manageBookings = Boolean(useMe().data?.abilities.manageBookings);
   const members = useInfiniteQuery(roleMembersQuery(role.slug));
   const invites = useQuery(roleInvitesQuery(role.slug));
   const [removing, setRemoving] = useState<number | null>(null);
@@ -43,11 +48,22 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
   const people = members.data?.pages.flatMap(page => page.members) ?? [];
 
   const remove = async (person: RoleMember) => {
+    // The last role that lets them host: the same question as before somebody is suspended.
+    const asks = mayHost(role.permissions) && !person.suspended && manageBookings;
+    setRemoving(person.id);
+    const left = asks ? await queryClient.fetchQuery(leavingQuery(person.id, role.slug)).catch(() => null) : null;
+    setRemoving(null);
     const done = await confirm({
       title: `Remove ${person.self ? 'yourself' : person.name} from “${role.name}”?`,
-      body: person.self
-        ? 'You lose what this role allows at once, and somebody else has to give it back to you.'
-        : 'They lose what this role allows at once. You can add them again later.',
+      body: (
+        <>
+          {person.self
+            ? 'You lose what this role allows at once, and somebody else has to give it back to you.'
+            : 'They lose what this role allows at once. You can add them again later.'}
+          {left && <Leaving left={left} />}
+          {asks && !left && ' Their upcoming bookings could not be checked: look at Bookings first.'}
+        </>
+      ),
       confirmLabel: 'Remove',
       pendingLabel: 'Removing…',
       action: async () => {
@@ -60,13 +76,17 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
         }
       },
     });
+    if (done && left?.upcoming && !person.self) {
+      toast.success(`${person.name} no longer hosts. Hand over or cancel their bookings here.`);
+      return void navigate({to: '/bookings', search: {needs: 'host'}});
+    }
     if (done) toast.success(person.self ? `You no longer have the “${role.name}” role.` : `${person.name} no longer has the “${role.name}” role.`);
   };
 
-  const revoke = async (id: number, email: string) => {
+  const revoke = async ({id, email, createdAt}: RoleInviteRow) => {
     const done = await confirm({
       title: `Revoke the invitation for ${email}?`,
-      body: 'The link you sent stops working. You can invite them again.',
+      body: `The link made ${when(createdAt)} stops working. You can invite them again.`,
       confirmLabel: 'Revoke invitation',
       pendingLabel: 'Revoking…',
       action: async () => {
@@ -86,6 +106,7 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
     <Drawer
       open
       onClose={onClose}
+      startInField
       title={`People with the ${role.name} role`}
       description={everyone ? 'Everybody with an account has this role from the start.' : undefined}
       footer={
@@ -154,7 +175,7 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
             <ul className="role-people-list">
               {invites.data.invites.map(invite => (
                 <li key={invite.id} aria-busy={revoking === invite.id || undefined}>
-                  <Person name={invite.email} detail={`Expires ${inviteDate(invite.expiresAt)}`} />
+                  <Person name={invite.email} detail={`Made ${when(invite.createdAt)} · works until ${when(invite.expiresAt)}`} />
                   {canChange && (
                     <Button
                       variant="ghost"
@@ -162,8 +183,8 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
                       pending={revoking === invite.id}
                       pendingLabel="Revoking…"
                       disabled={revoking !== null}
-                      aria-label={`Revoke the invitation for ${invite.email}`}
-                      onClick={() => void revoke(invite.id, invite.email)}>
+                      aria-label={`Revoke the invitation for ${invite.email}, made ${when(invite.createdAt)}`}
+                      onClick={() => void revoke(invite)}>
                       Revoke
                     </Button>
                   )}
@@ -179,7 +200,7 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
 
 /** Invite by email: the server answers with a one-time link, shown once to copy and send. */
 function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}) {
-  const form = useForm({email: ''}, EMAIL_RULES);
+  const form = useForm({email: ''}, EMAIL_RULES, {email: 'rp-email'});
   const [link, setLink] = useState<{url: string; to: string} | null>(null);
   const create = useMutation({
     mutationFn: (values: {email: string}) =>
@@ -246,7 +267,7 @@ function AddPerson({role, memberIds}: {role: RoleRow; memberIds: Set<number>}) {
       <h3 id="rp-add" className="role-people-heading">
         Add someone with an account
       </h3>
-      {users.error ? (
+      {users.isLoadingError ? (
         <ErrorNote error={users.error} />
       ) : (
         <div className="role-people-invite">

@@ -6,6 +6,7 @@
  * An expired link offers to send a new one.
  */
 import Base from '../../layouts/Base.astro';
+import {SIGN_UP_CODE_TTL_MINUTES} from '../../platform/auth/sign-up';
 import {staticContext} from '../../server/page';
 
 export const prerender = true;
@@ -28,7 +29,7 @@ const {site, viewer} = await staticContext(Astro.request);
         <button class="button" type="submit">Confirm my email</button>
       </form>
       <form id="code-form" class="auth-form" novalidate hidden>
-        <p class="muted">Enter the 6-digit code we sent you, in this same browser.</p>
+        <p class="muted">Enter the 6-digit code we sent you, in this same browser. It works for {SIGN_UP_CODE_TTL_MINUTES} minutes. No email? Check your spam folder. A new one can take up to 15 minutes.</p>
         <div class="field">
           <label for="code-email">Email</label>
           <input id="code-email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="name@example.com" />
@@ -154,6 +155,8 @@ const {site, viewer} = await staticContext(Astro.request);
           verify.hidden = true;
           codeForm.hidden = false;
           (codeForm.elements.namedItem('email') as HTMLInputElement).value = String(values.email);
+          // One email per address every 15 minutes (src/platform/auth): asked sooner, none is sent, so say what still works.
+          result.message = 'Use the newest code in your inbox or spam folder. If you asked a moment ago, that one still works; a new email can take up to 15 minutes.';
         }
         return result;
       },

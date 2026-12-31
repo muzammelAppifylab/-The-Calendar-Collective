@@ -12,8 +12,8 @@ describe('newsTextProblem', () => {
 
 describe('describeMoment', () => {
   it('says when in one line', () => {
-    expect(describeMoment({moment: 'after_last', days: 30, field: null})).toBe('30 days after their last visit');
-    expect(describeMoment({moment: 'after_first', days: 1, field: null})).toBe('1 day after their first visit');
+    expect(describeMoment({moment: 'after_last', days: 30, field: null})).toBe('30 days after their last appointment');
+    expect(describeMoment({moment: 'after_first', days: 1, field: null})).toBe('1 day after their first appointment');
     expect(describeMoment({moment: 'date_field', days: 0, field: 'Birthday'})).toBe('Every year on “Birthday”');
     expect(describeMoment({moment: 'date_field', days: 0, field: null})).toBe('Every year on “a date”');
   });

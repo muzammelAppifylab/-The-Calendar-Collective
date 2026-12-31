@@ -1,6 +1,7 @@
 import {Prisma} from '../generated/prisma/client';
 import {type AwayNotice, BOOKING_LIMITS as L, type Colleagues} from '../lib/booking';
 import type {PrismaClient} from '../platform/db';
+import {bookableHosts, CAN_HOST} from './host-people';
 import {hostNameFor} from './owner-address';
 import {notPaused} from './paused';
 import {isPooled, type LiveAppointment, type LoadedIntervals, loadIntervals, loadLiveAppointment, slotsOf} from './routes/appointments';
@@ -23,8 +24,8 @@ const sameName = (title: string) => title.trim().toLowerCase();
 /** How far into the time off a free time of the colleague is looked for. */
 const LOOK_AHEAD_MS = 42 * 86_400_000;
 
-/** SQL: `u` is an active person with a LIVE, public, one-host service of their own. */
-const BOOKABLE = Prisma.sql`u."status" = 'active' AND EXISTS (
+/** SQL: `u` is somebody who can host, with a LIVE, public, one-host service of their own. */
+const BOOKABLE = Prisma.sql`u."status" = 'active' AND ${CAN_HOST} AND EXISTS (
     SELECT 1 FROM "appointments" a
     WHERE a."host_id" = u."id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."assignment" = 'SINGLE')`;
 
@@ -66,7 +67,7 @@ export async function awayNotice(db: PrismaClient, a: LiveAppointment, loaded: L
     .sort((x, y) => x.from - y.from)[0];
   if (!block) return null;
   const [user, services, profile] = await Promise.all([
-    db.user.findFirst({where: {id: block.by, status: 'active'}, select: {name: true}}),
+    bookableHosts(db, [block.by]).then(found => found[0]),
     db.appointment.findMany({
       where: {hostId: block.by, status: 'LIVE', ...notPaused(), visibility: 'PUBLIC', assignment: 'SINGLE'},
       select: {id: true, slug: true, title: true},

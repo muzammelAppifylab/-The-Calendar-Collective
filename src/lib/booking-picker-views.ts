@@ -13,7 +13,7 @@
  * PageUp/PageDown previous/next week, Enter/Space choose. In the narrow list every time is an ordinary button.
  */
 import type {BookingLayout, Slot, SlotDay} from './booking';
-import {addDays, bookableDays, chevron, createPicker, dateIn, detectTimeZone, el, extraKey, findOpenDay, fmt, hour12, hourToggle, longDate, nextOpenButton, pad, type Picker, type PickerOptions, readingKey, readSlots, shortDate, slotButton, timeOf, toDate, whenText, zoneControls} from './booking-picker';
+import {addDays, bookableDays, chevron, createPicker, dateIn, el, extraKey, findOpenDay, fmt, hour12, hourToggle, longDate, nextOpenButton, openingZone, pad, type Picker, type PickerOptions, readingKey, readSlots, shortDate, slotButton, timeOf, toDate, whenText, zoneControls} from './booking-picker';
 import {t} from './i18n/page';
 import {weekStartOf} from './week';
 import {hoursOfWeek, moveTime, slotsAt} from './week-view';
@@ -45,7 +45,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
 
   const weekStartsOn = options.weekStartsOn ?? 1;
   const weekOf = (date: string) => weekStartOf(date, weekStartsOn);
-  let tz = options.fixedZone || detectTimeZone();
+  let tz = openingZone(options);
   let {today, firstDay, lastDay} = bookableDays(options, tz);
   let pendingStart = options.initialStart ?? null;
   /** `onInitial` was called (or there was nothing to restore). */
@@ -309,6 +309,9 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
   function dayHead(tag: 'th' | 'h3', date: string) {
     const cell = el(tag, 'wk-day');
     if (date === today) cell.dataset.today = '';
+    // Read by the waiting list's form (booking-extras.ts).
+    cell.dataset.date = date;
+    if (!days.some(day => day.date === date && day.slots.length)) cell.dataset.none = '';
     const seen = el('span', 'wk-day-seen');
     seen.setAttribute('aria-hidden', 'true');
     seen.append(el('span', 'wk-day-name', weekdayShort(date)), el('span', 'wk-day-num', dayOfMonth(date)));

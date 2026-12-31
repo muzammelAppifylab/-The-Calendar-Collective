@@ -16,7 +16,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.rate.subject': '¿Qué tal fue {title}?',
   'mail.rate': 'Gracias por venir a {title}. ¿Qué tal fue?',
   'mail.rate.why': 'Son unos segundos y nos ayuda a mejorar.',
-  'mail.rate.open': 'Valora tu visita',
+  'mail.rate.open': 'Valora tu cita',
 
 
   'mail.wait.subject': 'Estás en la lista de espera: {title}',
@@ -54,7 +54,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.late': 'Tu pago para {title}, {when}, llegó demasiado tarde, así que no pudimos darte una entrada.',
   'mail.event.moved.subject': 'Nueva fecha o lugar: {title}',
   'mail.event.moved': '{title} tiene una nueva fecha o un nuevo lugar.',
-  'mail.event.good': 'Tu entrada sigue siendo válida y su página muestra el cambio. Si ahora no puedes ir, contáctanos.',
+  'mail.event.good': 'Tu entrada sigue siendo válida y su página muestra el cambio. Si ahora no puedes ir, usa el enlace para devolverla. Si la pagaste, contáctanos.',
   'mail.event.soon.subject': 'Recordatorio: {title}',
   'mail.event.soon': 'Se acerca {title}. Te esperamos.',
   'mail.event.off.subject': 'Cancelado: {title}',

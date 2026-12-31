@@ -91,6 +91,8 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
     return [...out.values()];
   }, [list.data]);
   const has = useMemo(() => new Set(everywhere ? [] : schedule.data?.schedule.dateOverrides.map(o => o.date)), [schedule.data, everywhere]);
+  /** Changed to other hours, not closed. */
+  const otherHours = useMemo(() => new Set(everywhere ? [] : schedule.data?.schedule.dateOverrides.filter(o => !o.closed).map(o => o.date)), [schedule.data, everywhere]);
   const ticked = (d: (typeof days)[number]) => !has.has(d.date) && (ticks[d.date] ?? d.regions === null);
   const chosen = days.filter(ticked).map(d => d.date);
   const free = days.filter(d => !has.has(d.date));
@@ -120,7 +122,7 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
           </Button>
         </>
       }>
-      {countries.error ? (
+      {countries.isLoadingError ? (
         <ErrorNote error={countries.error} title="The countries could not load" />
       ) : countries.isPending ? (
         <LoadingBlock rows={4} />
@@ -179,11 +181,11 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
                       description={[
                         dayFormat.format(new Date(`${d.date}T00:00:00Z`)),
                         d.regions ? `Only in ${d.regions.slice(0, 4).join(', ')}${d.regions.length > 4 ? ` and ${d.regions.length - 4} more` : ''}` : '',
-                        has.has(d.date) ? 'Already in this schedule' : '',
+                        has.has(d.date) ? (otherHours.has(d.date) ? 'This schedule has its own hours that day, so you stay open' : 'Already in this schedule') : '',
                       ]
                         .filter(Boolean)
                         .join(' · ')}
-                      checked={has.has(d.date) || ticked(d)}
+                      checked={(has.has(d.date) && !otherHours.has(d.date)) || ticked(d)}
                       disabled={has.has(d.date)}
                       onChange={on => setTicks(current => ({...current, [d.date]: on}))}
                     />

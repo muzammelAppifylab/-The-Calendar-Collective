@@ -155,6 +155,15 @@ INSERT INTO "platform_settings" ("id", "updated_at") VALUES (1, now()) ON CONFLI
 UPDATE "platform_settings" SET "extras" = ARRAY['events', 'polls', 'templates', 'teams'], "ratings_enabled" = true, "ratings_public" = true
 WHERE "id" = 1 AND "extras" = '{}';
 
+-- The email that asks for them, as switching ratings on makes it (`setRatingEmail`, src/server/ratings.ts). There is only one.
+INSERT INTO "notification_rules" ("trigger", "offset_min", "recipient", "subject", "body", "active", "ask_rating", "position", "updated_at")
+SELECT 'ended', 60, 'guest', 'How was {{event}}?',
+  E'Hi {{invitee_first_name}},\n\nThank you for coming to {{event}}. How was it?\n\nIt takes a few seconds, and it helps us do better.',
+  true, true, LEAST(COALESCE(max("position"), -1) + 1, 9999), now()
+FROM "notification_rules" WHERE "appointment_id" IS NULL
+HAVING count(*) < 20 AND EXISTS (SELECT 1 FROM "platform_settings" WHERE "id" = 1 AND "ratings_enabled")
+ON CONFLICT ("ask_rating") WHERE "ask_rating" DO NOTHING;
+
 -- Five visits that are over, each with a rating (a page shows its average from five different clients on).
 INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "email", "first_name", "last_name", "status", "timezone",
   "answers", "confirmation_sent_at", "effects_version", "location_kind", "created_at", "updated_at")

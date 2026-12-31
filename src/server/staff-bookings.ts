@@ -3,6 +3,7 @@ import {type Assignment, BOOKING_LIMITS as L, isRotating, type StaffService} fro
 import type {PrismaClient} from '../platform/db';
 import {locationsOf, locationsSelect, legacySelect} from './locations';
 import {withOwnHosts} from './choose-hosts';
+import {bookableHosts, CAN_HOST} from './host-people';
 import {isPaused} from './paused';
 import {asReach, reachesHost, reachesService, servicesOfWho, type Who} from './reach';
 import {durationsOf, fixedKeysOf, groupsOf, isPooled, limitSelect, limitsOf, type LiveAppointment, rotatingOf} from './routes/appointments';
@@ -75,12 +76,6 @@ export const amongHosts = (a: LiveAppointment, ids: readonly number[]): LiveAppo
   return {...a, pool: (a.pool ?? []).filter(p => ids.includes(p.userId) || fixed.includes(p.userId))};
 };
 
-const activeUsers = async (db: PrismaClient, ids: number[]) => {
-  if (!ids.length) return new Map<number, string>();
-  const users = await db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, name: true}, take: ids.length});
-  return new Map(users.map(u => [u.id, u.name]));
-};
-
 /** The "New booking" form's services (`id`: that one only), by title: two reads (the services, then their round-robin hosts' names). */
 export async function staffServices(db: PrismaClient, all: boolean, who: Who, id?: number): Promise<{items: StaffService[]; truncated: boolean}> {
   const rows = await db.appointment.findMany({
@@ -126,7 +121,7 @@ export async function staffServices(db: PrismaClient, all: boolean, who: Who, id
   const choices = (r: (typeof page)[number]) =>
     choose(r) ? r.pool.map(p => p.userId) : !isRotating(r.assignment) ? [] : r.pool.filter(p => !p.fixed && (anyone(r) || theirs(r, p.userId))).map(p => p.userId);
   const hosts = page.flatMap(r => (r.assignment === 'SINGLE' && r.hostId ? [r.hostId] : []));
-  const names = await activeUsers(db, [...new Set([...page.flatMap(choices), ...hosts])]);
+  const names = new Map((await bookableHosts(db, [...new Set([...page.flatMap(choices), ...hosts])])).map(u => [u.id, u.name]));
   return {
     // A one-host service whose host has left takes no bookings.
     items: page.filter(r => r.assignment !== 'SINGLE' || !r.hostId || names.has(r.hostId)).map(r => ({
@@ -149,8 +144,8 @@ export async function staffServices(db: PrismaClient, all: boolean, who: Who, id
   };
 }
 
-/** SQL: `u` is an active person who hosts here (a service, a pool, a schedule or a host page), never just a client. */
-const HOSTS_HERE = Prisma.sql`u."status" = 'active' AND (
+/** SQL: `u` can host, and does here (a service, a pool, a schedule or a host page), never just a client. */
+const HOSTS_HERE = Prisma.sql`u."status" = 'active' AND ${CAN_HOST} AND (
     EXISTS (SELECT 1 FROM "appointments" x WHERE x."host_id" = u."id")
     OR EXISTS (SELECT 1 FROM "appointment_hosts" x WHERE x."user_id" = u."id")
     OR EXISTS (SELECT 1 FROM "availability_schedules" x WHERE x."owner_id" = u."id")
@@ -160,7 +155,7 @@ const HOSTS_HERE = Prisma.sql`u."status" = 'active' AND (
 export async function hostChoices(db: PrismaClient, among: number[] | null = null): Promise<{id: number; name: string}[]> {
   return db.$queryRaw<{id: number; name: string}[]>`
     SELECT u."id", u."name" FROM "users" u
-    WHERE u."status" = 'active' AND u."id" IN (
+    WHERE u."status" = 'active' AND ${CAN_HOST} AND u."id" IN (
       SELECT "host_id" FROM "appointments" WHERE "host_id" IS NOT NULL
       UNION SELECT "user_id" FROM "appointment_hosts"
       UNION SELECT "owner_id" FROM "availability_schedules"

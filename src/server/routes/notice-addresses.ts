@@ -1,11 +1,12 @@
 import {type Context, Hono} from 'hono';
 import {validator} from 'hono/validator';
 
+import {SITE} from '../../content/site';
 import {AUTOMATION_LIMITS as L, type NoticeAddressItem} from '../../lib/automations';
+import {publicGet} from '../../platform/api';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {maskEmail} from '../booking-queries';
-import {baseUrl} from '../booking-notices';
 import {can} from '../can';
 import {answerIn} from '../client-language';
 import {addressOf, askAddress} from '../notice-addresses';
@@ -35,7 +36,11 @@ const itemOf = (r: Row, whole: boolean): NoticeAddressItem => ({
   askedAt: r.askedAt.toISOString(),
   used: r._count.rules,
 });
-const siteName = () => new URL(baseUrl()).host;
+/** As every page says it (routes/site.ts): the site's name, or its own when the platform has none to give. */
+const siteName = async (c: Context): Promise<string> => {
+  const site = await publicGet<{name?: unknown}>(c.req.url, '/site/v1/initial-data', {ttlSeconds: 60}).catch(() => null);
+  return (typeof site?.name === 'string' && site.name.trim()) || SITE.name;
+};
 const idOf = (raw: string | undefined) => (/^[1-9]\d{0,8}$/.test(raw ?? '') ? Number(raw) : 0);
 const gone = problem('not_found', 'No such address.');
 const badLink = (c: Context) => c.json(problem('not_found', answerIn(c)('err.linkOld')), 404);
@@ -72,7 +77,7 @@ export const noticeAddressRoutes = new Hono()
       ON CONFLICT ("email") DO NOTHING RETURNING "id"`;
     if (!made) return c.json(problem('too_many_addresses', `At most ${L.addresses} addresses. Remove one first.`), 409);
     const row = await db.noticeAddress.findUniqueOrThrow({where: {id: made.id}, select});
-    const asked = await askAddress(row, siteName());
+    const asked = await askAddress(row, await siteName(c));
     await audit(db, {actorUserId: c.var.viewer.id, action: 'notice_address_added', target: ['notice_address', row.id], meta: {label}});
     return c.json({item: itemOf(row, await can(c, PERMISSIONS.BOOKING_EMAILS)), asked}, 201);
   })
@@ -85,7 +90,7 @@ export const noticeAddressRoutes = new Hono()
     const row = await db.noticeAddress.findUnique({where: {id}, select});
     if (!row) return c.json(gone, 404);
     if (!count) return c.json(row.confirmedAt ? problem('already_confirmed', 'This address has confirmed already.') : problem('just_asked', `It was asked a moment ago. Try again in ${AGAIN_MIN} minutes.`), 409);
-    return c.json({item: itemOf(row, await can(c, PERMISSIONS.BOOKING_EMAILS)), asked: await askAddress(row, siteName())});
+    return c.json({item: itemOf(row, await can(c, PERMISSIONS.BOOKING_EMAILS)), asked: await askAddress(row, await siteName(c))});
   })
 
   .delete('/:id', withViewer, requireAuth, manage, withDb, async c => {

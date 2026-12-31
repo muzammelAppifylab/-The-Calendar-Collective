@@ -63,8 +63,10 @@ if (status === 404) {
   lede = t('join.brokenText');
   again = false;
 } else if (code === 'not_live') {
-  heading = t('join.early');
-  lede = startsText ? own('join.starts', {time: startsText}) : own('join.back');
+  // Its time has come, and the host isn't there yet (after its end the answer is `meeting_over`).
+  const late = startsAt !== null && Date.parse(startsAt) <= Date.now();
+  heading = late ? own('join.late') : t('join.early');
+  lede = late && startsText ? own('join.lateText', {time: startsText}) : startsText ? own('join.starts', {time: startsText}) : own('join.back');
 } else if (code === 'not_active') {
   heading = t('join.off');
   lede = t('join.offText');

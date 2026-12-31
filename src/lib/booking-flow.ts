@@ -36,6 +36,9 @@ import {forgetLinkToken, LINK_CODES, takeLinkToken} from './one-off-link';
 import {setPlaceMap} from './place-map';
 import {type LengthCost, payLabel} from './prices';
 import {rules, type Rule} from './rules';
+import {keptAnswer} from './kept-answer';
+import {formatDate} from './format';
+import {dateTag} from './i18n/dates';
 import {siteFetch} from '../platform/browser';
 
 const post = (framed: boolean, path: '' | '/hold', body: unknown, headers?: Record<string, string>) =>
@@ -168,8 +171,12 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
   // `?start=` (and `?duration=`) after signing in: bring the chosen time back, then drop them from the address.
   const params = new URLSearchParams(window.location.search);
-  if (!framed) forgetStep();
-  if (kept.has('start') && !params.has('start') && !params.has('time')) {
+  // The sign-in is being refreshed and the page reloads by itself (Base.astro): the chosen time stays where it is until then.
+  const refreshing = document.body.dataset.viewer === 'returning';
+  /** Reloaded at the details step: it is opened again once its time is read (`onInitial`), in the same place of the history. */
+  const returned = kept.has('start') && !params.has('start') && !params.has('time');
+  if (!framed && !refreshing && !returned) forgetStep();
+  if (returned) {
     for (const [key, value] of kept) if (key !== 'link') params.set(key, value);
   }
   // `?time=`: a time copied into an email. Free, it goes straight to the details; gone, the calendar says so.
@@ -178,7 +185,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   const initialDuration = params.get('duration');
   // What else is ticked above the calendar: other times (a chosen time is let go: it may not fit).
   const choices = startChoices(root, new URLSearchParams(params), () => otherTimes());
-  if (params.has('start') || emailed !== null || initialDuration) {
+  if (!refreshing && (params.has('start') || emailed !== null || initialDuration)) {
     for (const key of Object.keys(choices.query())) params.delete(key);
     params.delete('start');
     params.delete('time');
@@ -216,6 +223,15 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   const packageTitle = packageBox?.querySelector('[data-package-title]');
   const packageWords = packageTitle?.textContent ?? '';
   let packages: {id: number; name: string; left: number; expiresAt: string | null}[] = [];
+  /** The one they used up, when none of them can be used. */
+  let usedUp: {name: string; nextAt: string | null} | null = null;
+  const usedNote = form.querySelector<HTMLElement>('[data-packages-used]');
+  /** What they have is known, so the button can say that a payment follows. */
+  let slotsRead = false;
+  /** What they have is being read for the first time: the button names no payment yet. */
+  let reading = false;
+  /** Their slots couldn't be read as they booked: they check again, or say they pay. */
+  let unread = false;
   /** Subscriptions that end before a time they chose (`package_ends`): from which time on their slots aren't offered. */
   const endsBy = new Map<number, string>();
   // What their membership includes here (`GET /site-api/member-booking/mine`): ticked before any package. Null: nothing.
@@ -247,7 +263,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const visit = usedPackage() !== null || usesMember();
     if (priceChoice) priceChoice.hidden = visit || (now?.keys.length ?? 0) < 2;
     for (const el of [payChoice, payNote, codeBox]) if (el) el.hidden = visit || !now?.keys.length;
-    if (now && !submit.disabled) submit.textContent = paid && approval === 'ALWAYS' ? t('book.request') : payLabel(now, payAt() !== 'ONLINE', t);
+    if (now && !submit.disabled) submit.textContent = packageBox?.querySelector<HTMLInputElement>('input:checked')?.value === 'check' ? t('package.check') : paid && approval === 'ALWAYS' ? t('book.request') : payLabel(now, reading || payAt() !== 'ONLINE', t);
     $('[data-gateways]', form).hidden = !gatewaysShown || payAt() !== 'ONLINE';
     // With a slot or a membership it is only asked for: no link to pay follows.
     const note = form.querySelector<HTMLElement>('[data-request-note]');
@@ -261,10 +277,16 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const before = packageBox.querySelector<HTMLInputElement>('input:checked')?.value;
     const list = usable();
     const member = memberOffer();
-    packageBox.hidden = !list.length && !member;
-    packageTitle!.textContent = member ? t('member.title') : packageWords;
+    const asks = unread && !list.length && !member;
+    packageBox.hidden = !list.length && !member && !asks;
+    packageTitle!.textContent = member ? t('member.title') : asks ? t('package.unread') : packageWords;
+    if (usedNote) {
+      usedNote.hidden = !usedUp || !cost()?.keys.length || !packageBox.hidden;
+      usedNote.textContent = !usedUp ? '' : usedUp.nextAt ? t('package.usedNext', {name: usedUp.name, date: formatDate(usedUp.nextAt, dateTag(t))}) : t('package.used', {name: usedUp.name});
+    }
     const options = [
       ...(member ? [{value: 'member', text: member.left === null ? t('member.use') : t('member.useLeft', {count: member.left})}] : []),
+      ...(asks ? [{value: 'check', text: t('package.check')}] : []),
       ...list.map(p => ({value: String(p.id), text: t('package.use', {name: p.name, count: p.left})})),
     ];
     packageBox.querySelector('[data-package-list]')!.replaceChildren(
@@ -332,19 +354,41 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     sayCode('');
     showCost();
   });
-  let packagesAsked = false;
+  /** What this account has, read in good time; null = no answer. Signed out meanwhile: they have nothing, and booking says so. */
+  const readMine = async <T extends object>(path: string): Promise<Partial<T> | null> => {
+    const res = await siteFetch(`${path}?appointment=${encodeURIComponent(slug)}`, {headers: {accept: 'application/json'}, signal: AbortSignal.timeout(10_000)}).catch(() => null);
+    return res?.status === 401 ? {} : res?.ok ? ((await res.json().catch(() => null)) as T | null) : null;
+  };
+  const covers = keptAnswer(async () => {
+    const [slots, member] = await Promise.all([
+      readMine<{usable: typeof packages; used: typeof usedUp}>('/site-api/packages/mine'),
+      root.dataset.memberFree ? readMine<MyMembership>('/site-api/member-booking/mine') : {included: null},
+    ]);
+    // Not known isn't none: what was read before stays.
+    slotsRead = Boolean(slots && member);
+    if (slots) [packages, usedUp] = [slots.usable ?? [], slots.used ?? null];
+    if (member) included = member.included ?? null;
+    return Boolean(slots && member);
+  });
   /** `again`: they changed meanwhile. */
   const askPackages = async (again = packages.some(monthOver)) => {
-    if (!packageBox || (packagesAsked && !again)) return showPackages();
-    packagesAsked = true;
-    const res = await siteFetch(`/site-api/packages/mine?appointment=${encodeURIComponent(slug)}`, {headers: {accept: 'application/json'}}).catch(() => null);
-    const body = res?.ok ? ((await res.json().catch(() => null)) as {usable?: typeof packages} | null) : null;
-    packages = Array.isArray(body?.usable) ? body.usable : [];
-    if (root.dataset.memberFree) {
-      const mine = await siteFetch(`/site-api/member-booking/mine?appointment=${encodeURIComponent(slug)}`, {headers: {accept: 'application/json'}}).catch(() => null);
-      included = mine?.ok ? (((await mine.json().catch(() => null)) as MyMembership | null)?.included ?? null) : null;
-    }
+    if (!packageBox) return;
+    reading = !slotsRead;
+    if (reading) showPay();
+    // No answer: said at once, where there is something to pay.
+    unread = !(await covers.ask(again)) && Boolean(cost()?.keys.length);
+    reading = false;
     showPackages();
+  };
+  /** Before they are sent to pay: true = what they have is known (asked again when it wasn't), or they said they pay; 'look' = they only asked to see it. */
+  const slotsKnown = async (): Promise<boolean | 'look'> => {
+    if (!packageBox || !cost()?.keys.length || packageBox.querySelector<HTMLInputElement>('input:checked')?.value === '') return true;
+    const looking = packageBox.querySelector<HTMLInputElement>('input:checked')?.value === 'check';
+    // Left open into a new month: that one has slots of its own.
+    if (packages.some(monthOver)) await covers.ask(true);
+    unread = !(await covers.sure());
+    showPackages();
+    return !unread && (looking ? 'look' : true);
   };
   // Several locations: the one ticked; the only one otherwise. "The host calls you" shows the number field.
   const placeCount = Number(root.dataset.places) || 1;
@@ -475,6 +519,10 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     linkToken: () => linkToken,
     match: picking.place,
     onInitial(slot) {
+      if (returned && !refreshing) {
+        if (slot && (!viaLink || linkToken) && !picking.missing()) return void openDetails();
+        forgetStep();
+      }
       if (emailed === null) {
         if (!slot) timeNote(t('cal.gone'));
       } else if (slot) void openDetails();
@@ -536,7 +584,10 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   }
 
   /** "Repeat": several visits booked in one go. */
-  const repeat = startRepeat(root, slug, () => showLabel(), {match: picking.place});
+  const repeat = startRepeat(root, slug, () => {
+    showLabel();
+    showPolicy();
+  }, {match: picking.place});
 
   /* ---- offering several times ---- */
   function setAdding(on: boolean) {
@@ -580,6 +631,15 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     showStep(details);
     $('#details-title', root).focus();
   });
+
+  /** What the page promises about changing it: nothing once the time chosen (of several visits, the last one) is inside the cutoff. */
+  function showPolicy() {
+    const policy = form.querySelector<HTMLElement>('[data-change-policy]');
+    if (!policy || !chosen) return;
+    const last = (repeat.body().repeat as {starts: string[]} | undefined)?.starts.at(-1) ?? chosen.start;
+    const late = Date.parse(last) - Number(policy.dataset.cutoff) * 60_000 <= Date.now();
+    for (const el of [policy, $('#bk-email-hint', form)]) el.textContent = (late ? el.dataset.late : el.dataset.early) ?? '';
+  }
 
   /** "Send request" when the host answers first (the server decides; this only says so in time). */
   function showLabel() {
@@ -701,6 +761,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       } else if (guestAllowed) mode = 'guest';
     }
     const outside = await isOutside();
+    // What was wrong was said about the time before.
+    const said = form.querySelector<HTMLElement>('[data-form-status]');
+    if (said) said.hidden = true;
     showStep(details);
     form.hidden = !mode || outside;
     if (join) join.hidden = !outside;
@@ -718,6 +781,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       keepTime(chosen);
       showAlone(choices.services() > 1);
       repeat.show(chosen.start, zone, durationInputs.length ? chosenDuration() : null);
+      showPolicy();
     }
     $('#details-title', root).focus();
   }
@@ -812,7 +876,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
     bindForm(form, {
       rules: fieldRules,
-      pendingLabel: () => (t(payAt() === 'ONLINE' && approval !== 'ALWAYS' ? 'book.opening' : approval === 'ALWAYS' ? 'find.sending' : 'book.sending')),
+      pendingLabel: () => (t(as === 'user' && packageBox?.querySelector<HTMLInputElement>('input:checked')?.value === 'check' ? 'package.checking' : payAt() === 'ONLINE' && approval !== 'ALWAYS' && (as === 'guest' || !packageBox || slotsRead) ? 'book.opening' : approval === 'ALWAYS' ? 'find.sending' : 'book.sending')),
       // The button says the price as it is after the try (a code may have changed it).
       submit: () => book(as).finally(() => window.setTimeout(showPay)),
     });
@@ -821,6 +885,12 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   async function book(as: 'guest' | 'user'): Promise<SubmitResult> {
     // Its own kept time must be known before it books, or it would stand in its own way.
     await holding;
+    const known = as === 'guest' || (await slotsKnown());
+    if (!known) return {ok: false, message: t('package.unreadText')};
+    // "Check my slots again": shown now; booking is the next press.
+    if (known === 'look') return {ok: false};
+    // They went back to the calendar while it was asked.
+    if (details.hidden) return {ok: false};
     if (!chosen) {
       showStep(pick);
       return {ok: false, message: t('book.timeFirst')};
@@ -1092,10 +1162,13 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       offered.hidden = !others.length;
       offered.textContent = others.map(o => t('done.or', {when: whenText(o.start, o.end, zone)})).join(t('comma'));
     }
+    // Booked after its cutoff (of several, the last one's): the link in the email changes nothing any more.
+    const note = $('[data-confirm-note]', done);
+    if (!request && note.dataset.cutoff && note.dataset.late && Date.parse(booking.set?.visits.at(-1)?.start ?? booking.startsAt) - Number(note.dataset.cutoff) * 60_000 <= Date.now()) note.textContent = note.dataset.late;
     // In full: a typing mistake is seen here, while the page is still open.
     lede.textContent = request
       ? `${sayWithValue(t(others.length ? 'done.requestPick' : 'done.requestLede', {at: SLOT}), email ? t('done.at', {email}) : '')}${booking.paysAfter ? ` ${t('done.requestPay')}` : ''}`
-      : email ? t('done.sentTo', {email}) : t('done.sent');
+      : email ? `${t('done.sentTo', {email})}${root.dataset.contact ? ` ${t('done.notRight')}` : ''}` : t('done.sent');
     if (booking.fromPackage) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('package.paid');
     if (booking.fromMembership) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('member.included');
     if (booking.toPay) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('pay.atLocation', {amount: booking.toPay});
@@ -1127,7 +1200,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
         place.kind === 'IN_PERSON'
           ? place.value || t('where.inPerson')
           : place.kind === 'PHONE_HOST'
-            ? sayWithValue(t('where.callHost', {number: SLOT}), place.value ?? t('where.numberInEmail'))
+            ? place.value || !request
+              ? sayWithValue(t('where.callHost', {number: SLOT}), place.value ?? t('where.numberInEmail'))
+              : t('where.phoneCall')
             : place.kind === 'PHONE_INVITEE'
               ? place.value
                 ? sayWithValue(t('where.hostCallsOn', {number: SLOT}), place.value)
@@ -1151,7 +1226,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
               ? t('where.phoneCall')
               : t('where.online')),
       details: [booking.calendar?.text, booking.host ? t('done.with', {host: booking.host}) : ''].filter(Boolean).join('\n\n'),
-    });
+    }, booking.set?.kind === 'SERIES' ? booking.set.visits : undefined);
     $<HTMLAnchorElement>('[data-cal-google]', done).href = links.google;
     $<HTMLAnchorElement>('[data-cal-outlook]', done).href = links.outlook;
     $<HTMLAnchorElement>('[data-cal-ics]', done).href = links.ics;
@@ -1159,7 +1234,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (redirect) offerNextPage($('[data-redirect]', done), redirect, framed ? '_top' : undefined);
   }
 
-  /** Booked in one go: every one of them on the ticket. Their calendar file is in the email, all in one. */
+  /** Booked in one go: every one of them on the ticket, once. A repeat's calendar file has them all; Google and Outlook take one at a time. */
   function showSet({kind, visits}: BookedSet) {
     $('[data-confirm-title]', done).textContent = kind === 'SERIES' ? t('done.bookedTimes', {count: visits.length}) : t('done.booked');
     const list = $('[data-confirm-visits]', done);
@@ -1171,7 +1246,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       })
     );
     list.hidden = false;
-    $('[data-confirm-add]', done).hidden = true;
+    $('[data-confirm-when]', done).hidden = true;
+    if (kind === 'CHAIN') $('[data-confirm-add]', done).hidden = true;
+    for (const one of done.querySelectorAll<HTMLElement>('[data-cal-google], [data-cal-outlook]')) one.hidden = true;
   }
 
   /** Decorative bars, the same for the same booking (seeded from its slug + start). */

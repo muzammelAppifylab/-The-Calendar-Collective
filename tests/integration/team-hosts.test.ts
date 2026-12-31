@@ -3,7 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, emails, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** What a team service may set per host: their own place (K13), and being in every booking (C5). */
 
@@ -30,6 +30,7 @@ describe.skipIf(!DATABASE_URL)('per-host rules of a team service (integration, r
     expect((await owner.request('PUT', `/site-api/admin/users/${await userId('admin@example.test')}/roles`, {roles: ['member', 'admin']})).status).toBe(200);
     await db.user.createMany({data: ['Ana', 'Ben', 'Cem'].map(name => ({email: `${name.toLowerCase()}@example.test`, passwordHash: 'x', name}))});
     pool = await Promise.all(['ana', 'ben', 'cem'].map(n => userId(`${n}@example.test`)));
+    await letHost(...pool);
   });
 
   const service = async (over: Record<string, unknown>) => {

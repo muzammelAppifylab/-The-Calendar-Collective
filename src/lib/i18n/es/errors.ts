@@ -80,7 +80,7 @@ export const errors: Same<typeof source> = {
 
   'err.noRepeat': 'Este servicio no se puede repetir. Reserva una sola vez.',
   'err.howOften': 'Elige con qué frecuencia y cuántas veces.',
-  'err.maxVisits': {one: 'Reserva {count} visita como máximo de una vez.', many: 'Reserva {count} visitas como máximo de una vez.', other: 'Reserva {count} visitas como máximo de una vez.'},
+  'err.maxVisits': {one: 'Reserva {count} cita como máximo de una vez.', many: 'Reserva {count} citas como máximo de una vez.', other: 'Reserva {count} citas como máximo de una vez.'},
   'err.repeatGuests': 'Se pueden añadir {@guests} a una sola reserva, no a varias que se repiten.',
   'err.extrasGone': 'Uno de los servicios añadidos ya no se puede combinar con este. Vuelve a elegir.',
   'err.chainRepeat': 'Reserva varios servicios o repite uno, pero no las dos cosas a la vez.',
@@ -119,7 +119,7 @@ export const errors: Same<typeof source> = {
 
   'err.noList': 'Aquí no hay lista de espera.',
   'err.dayPassed': 'Ese día ya ha pasado.',
-  'err.timesFree': 'Ya hay una hora libre en esos días. Elígela en el calendario.',
+  'err.timesFree': 'Elige una hora en el calendario, o aquí solo días completos. Días con horas libres: {days}',
   'err.listFull': 'La lista de espera está llena. Inténtalo otro día.',
   'err.noCalls': 'Ahora mismo no se aceptan llamadas aquí.',
   'err.nobodyFree': 'Ahora mismo no hay nadie disponible. Mejor elige una hora.',

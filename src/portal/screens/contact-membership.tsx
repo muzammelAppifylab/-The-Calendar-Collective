@@ -53,7 +53,7 @@ export function MembershipCard({id}: {id: string}) {
                   {!m.theirs && ' Bought with this address, which no account has confirmed: they sign up with it to use the membership.'}
                 </span>
               </span>
-              <Badge tone={STATES[m.state].tone}>{STATES[m.state].word}</Badge>
+              <Badge tone={STATES[m.state].tone}>{m.trial ? 'Free trial' : STATES[m.state].word}</Badge>
             </li>,
             ...(m.slots
               ? [

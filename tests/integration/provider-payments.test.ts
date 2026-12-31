@@ -66,6 +66,8 @@ const fake = {
   ppOrders: new Map<string, PpOrder>(),
   ppCaptureRequests: new Map<string, string>(),
   platformCheckouts: 0,
+  /** Idempotency key → what was asked with it, and the answer. */
+  asked: new Map<string, {body: string; answer: unknown}>(),
   n: 0,
 };
 function resetFake() {
@@ -77,6 +79,7 @@ function resetFake() {
   fake.ezGateways = [{status: 'active', gateway: {slug: 'stripe', name: 'Stripe'}}];
   fake.ppOrders.clear();
   fake.ppCaptureRequests.clear();
+  fake.asked.clear();
   fake.platformCheckouts = 0;
 }
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), {status, headers: {'content-type': 'application/json'}});
@@ -202,6 +205,17 @@ function fakePlatformPayments(method: string, path: string): Response | null {
   return null;
 }
 
+/** A checkout asked for again with its key: the same answer, and with other words a refusal (as Stripe does). */
+async function once(headers: Headers, body: string, make: () => Response): Promise<Response> {
+  const key = headers.get('idempotency-key') ?? headers.get('paypal-request-id') ?? '';
+  if (!/^checkout:\d+$/.test(key)) return make();
+  const before = fake.asked.get(key);
+  if (before) return before.body === body ? json(200, before.answer) : json(400, {error: {code: 'idempotency_error'}});
+  const res = make();
+  if (res.ok) fake.asked.set(key, {body, answer: await res.clone().json()});
+  return res;
+}
+
 const harnessFetch = globalThis.fetch;
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -215,14 +229,19 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   };
   if (url.startsWith(STRIPE)) {
     if (headers.get('authorization') !== `Bearer ${KEYS.STRIPE_SECRET_KEY}`) return json(401, {error: {code: 'invalid_api_key'}});
-    return fakeStripe(method, record(STRIPE), body);
+    const path = record(STRIPE);
+    return once(headers, body, () => fakeStripe(method, path, body));
   }
   if (url.startsWith(EZYPAY)) {
     const auth = headers.get('authorization');
     if (auth !== `Bearer ${KEYS.EZYPAY_SECRET_KEY}` && auth !== `Bearer ${KEYS.EZYPAY_PUBLISHABLE_KEY}`) return json(401, {code: 'unauthorized'});
-    return fakeEzypay(method, record(EZYPAY), body);
+    const path = record(EZYPAY);
+    return once(headers, body, () => fakeEzypay(method, path, body));
   }
-  if (url.startsWith(PAYPAL)) return fakePaypal(method, record(PAYPAL), headers, body);
+  if (url.startsWith(PAYPAL)) {
+    const path = record(PAYPAL);
+    return once(headers, body, () => fakePaypal(method, path, headers, body));
+  }
   if (url.startsWith(`${PLATFORM}/api/site/v1/payments`)) {
     const path = record(`${PLATFORM}/api/site/v1/payments`);
     const answer = fakePlatformPayments(method, path.replace(/\?.*$/, ''));
@@ -495,6 +514,44 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     expect(await db.providerCheckout.count()).toBe(1);
     // Stripe was asked twice with the same key: it answers the same session, nothing charged twice.
     expect(new Set(callsTo(STRIPE, 'POST').map(c => c.headers.get('idempotency-key')))).toEqual(new Set([`checkout:${(first.json.checkout as {ref: number}).ref}`]));
+  });
+
+  it.each(['stripe', 'ezypay', 'paypal'] as const)('%s: a payment they left is opened again, the same one, only for them and only while the time is kept', async provider => {
+    await sellWith(provider);
+    const booked = await book(member, provider === 'ezypay' ? {gateway: 'stripe'} : {});
+    expect(booked.status, JSON.stringify(booked.json)).toBe(201);
+    const id = await lastBookingId();
+    const pay = (by = member) => by.post(`/site-api/bookings/mine/${id}/pay`);
+    const mine = async () => ((await member.get('/site-api/bookings/mine?when=upcoming')).json.items as {finish?: unknown}[])[0]?.finish;
+    expect(await mine()).toMatchObject({path: null, again: true});
+
+    const first = booked.json.checkout as {id: string; ref: number; embedded: unknown};
+    const [a, b] = await Promise.all([pay(), pay()]);
+    for (const r of [a, b]) {
+      expect(r.status, JSON.stringify(r.json)).toBe(201);
+      expect(r.json.checkout).toMatchObject({id: first.id, ref: first.ref, embedded: first.embedded});
+    }
+    expect([await db.providerCheckout.count(), fake.stripeSessions.size + fake.ezPayments.size + fake.ppOrders.size]).toEqual([1, 1]);
+
+    // Not somebody else's, not signed out.
+    const other = await signedIn(app, 'other@example.test', undefined, '203.0.113.5');
+    expect((await pay(other)).status).toBe(404);
+    expect((await pay(new Browser(app, '203.0.113.6'))).status).toBe(401);
+
+    // Their time ran out: nothing opens.
+    const {holdExpiresAt} = await bookingOf(id);
+    await db.booking.update({where: {id}, data: {holdExpiresAt: new Date(Date.now() - 1000)}});
+    expect((await pay()).json.error).toBe('booking_not_pending');
+    await db.booking.update({where: {id}, data: {holdExpiresAt}});
+
+    // Paid in the window meanwhile, and not told yet: confirmed now, never opened to pay again.
+    for (const s of fake.stripeSessions.values()) Object.assign(s, {status: 'complete', paid: true});
+    for (const p of fake.ezPayments.values()) p.status = 'succeeded';
+    for (const o of fake.ppOrders.values()) o.status = 'APPROVED';
+    expect((await pay()).json).toEqual({paid: true});
+    expect((await pay()).json).toEqual({paid: true});
+    expect(await bookingOf(id)).toMatchObject({status: 'CONFIRMED', needsRefund: false});
+    expect(await mine()).toBeUndefined();
   });
 
   it('Stripe: the thanks page and the webhook each confirm, the booking is confirmed ONCE, a repeated event is ignored', async () => {

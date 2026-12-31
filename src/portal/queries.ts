@@ -337,7 +337,7 @@ export const videoRoomQuery = queryOptions({
   staleTime: 60_000,
 });
 
-/** How many of the viewer's services are paused now, for the overview. */
+/** How many of the viewer's live services are paused now, or have nobody who can host, for the overview. */
 export const pausedServicesQuery = queryOptions({
   queryKey: ['appointments', 'paused'],
   queryFn: () => bookingApi.pausedServices(),
@@ -349,11 +349,19 @@ export const attentionQuery = queryOptions({
   queryFn: () => bookingApi.attention(),
 });
 
-/** What somebody still has here, asked before their account is suspended. */
-export const leavingQuery = (userId: number) =>
+/** What somebody still has here, asked before their account is suspended, or before they lose the role `without`. */
+export const leavingQuery = (userId: number, without?: string) =>
   queryOptions({
-    queryKey: ['bookings', 'leaving', userId],
-    queryFn: () => bookingApi.leaving(userId),
+    queryKey: ['bookings', 'leaving', userId, without ?? ''],
+    queryFn: () => bookingApi.leaving(userId, without),
+    staleTime: 0,
+  });
+
+/** The same for everybody who hosts only by this role, asked before it is deleted or hosts no more. */
+export const leavingRoleQuery = (slug: string) =>
+  queryOptions({
+    queryKey: ['bookings', 'leaving-role', slug],
+    queryFn: () => bookingApi.leavingRole(slug),
     staleTime: 0,
   });
 
@@ -582,6 +590,7 @@ export const packageBuyersQuery = (id: number) =>
     getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
   });
 export const boughtPackageQuery = (id: number) => queryOptions({queryKey: ['packages', 'bought', id], queryFn: () => bookingApi.boughtPackage(id)});
+export const myTicketsQuery = queryOptions({queryKey: ['my-tickets'], queryFn: () => bookingApi.myTickets()});
 export const myPackagesQuery = queryOptions({queryKey: ['my-packages'], queryFn: () => bookingApi.myPackages()});
 
 /** How paid bookings are paid: the pick, each provider's key status, the picked provider's prices. */
@@ -616,6 +625,8 @@ export const scheduleQuery = (id: number) =>
   queryOptions({
     queryKey: ['schedules', 'one', id],
     queryFn: () => bookingApi.schedule(id),
+    // Saving sends the whole schedule: always start from what is saved now.
+    staleTime: 0,
   });
 
 /** A host's calendars (`null` = the viewer's own). */

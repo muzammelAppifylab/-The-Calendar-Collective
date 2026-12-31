@@ -5,7 +5,7 @@ import {app} from '../../src/server/app';
 import {isSlugTaken} from '../../src/server/routes/appointments';
 import {lockAll} from '../../src/server/host-locks';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /**
  * Editing an appointment against a real Postgres: edits at once (the row lock), questions keeping their
@@ -50,6 +50,7 @@ describe.skipIf(!DATABASE_URL)('appointment edits (integration, real Postgres)',
     await signedIn(app, 'host@example.test', undefined, '203.0.113.4');
     await owner.get('/site-api/me');
     expect((await owner.request('PUT', `/site-api/admin/users/${await userId('admin@example.test')}/roles`, {roles: ['member', 'admin']})).status).toBe(200);
+    await letHost(await userId('host@example.test'));
   });
 
   const make = async (over: Record<string, unknown> = {}) => {
@@ -58,6 +59,37 @@ describe.skipIf(!DATABASE_URL)('appointment edits (integration, real Postgres)',
     return (made.json.appointment as {id: number}).id;
   };
   const questionsOf = async (id: number) => ((await admin.get(`/site-api/appointments/manage/${id}`)).json.appointment as {questions: Question[]}).questions;
+
+  it('a save made on an older copy is refused, whatever of it changed since; without `seen` nothing is checked', async () => {
+    type Read = {updatedAt: string; title: string};
+    const id = await make();
+    const read = async () => (await admin.get(`/site-api/appointments/manage/${id}`)).json.appointment as Read;
+    const patch = (body: object) => admin.request('PATCH', `/site-api/appointments/manage/${id}`, body);
+    const changes: Record<string, object> = {
+      title: {title: 'New title'},
+      questions: {questions: [{label: 'Topic', kind: 'text'}]},
+      hours: {weeklyHours: allWeek.slice(0, 3)},
+      dates: {dateOverrides: [{date: addDays(today(), 9), closed: true}]},
+      places: {locations: [{kind: 'PHONE_INVITEE'}]},
+      hosts: {assignment: 'ROUND_ROBIN', hosts: [{userId: await userId('admin@example.test')}, {userId: await userId('host@example.test')}]},
+    };
+    for (const [what, change] of Object.entries(changes)) {
+      const seen = (await read()).updatedAt;
+      const saved = await patch(change);
+      expect(saved.status, what).toBe(200);
+      const now = await read();
+      expect(now.updatedAt).toBe((saved.json.appointment as Read).updatedAt);
+      const stale = await patch({title: 'Older copy', description: 'Only this was meant', seen});
+      expect([what, stale.status, stale.json.error]).toEqual([what, 409, 'changed']);
+      expect(await read()).toEqual(now);
+    }
+    const {updatedAt: seen} = await read();
+    const both = await Promise.all([patch({title: 'One', seen}), patch({title: 'Two', seen})]);
+    expect(both.map(r => r.status).sort()).toEqual([200, 409]);
+    const mine = both.find(r => r.status === 200)!.json.appointment as Read;
+    expect((await patch({title: 'Again', seen: mine.updatedAt})).status).toBe(200);
+    expect((await patch({title: 'Unchecked'})).status).toBe(200);
+  });
 
   it('edits at once: each one whole, in turn (no clash, no "address taken", no duplicate rows)', async () => {
     const id = await make({questions: [{label: 'Topic', kind: 'text'}], locations: [{kind: 'PHONE_INVITEE'}]});
@@ -178,6 +210,24 @@ describe.skipIf(!DATABASE_URL)('appointment edits (integration, real Postgres)',
     expect(moved).toEqual({hostId, version: booking.version + 1, effectsVersion: booking.version + 1});
     expect((await db.bookingHost.findFirstOrThrow({select: {hostId: true}})).hostId).toBe(hostId);
     expect(await db.$queryRaw`SELECT "booking_id" FROM "booking_fx_queue"`).toEqual([]);
+  });
+
+  it('Activity: a save says what changed, and names the hosts only when they did', async () => {
+    const hostId = await userId('host@example.test');
+    const adminId = await userId('admin@example.test');
+    const id = await make();
+    const save = async (body: object) => {
+      await db.auditEvent.deleteMany({where: {targetType: 'appointment'}});
+      expect((await admin.request('PATCH', `/site-api/appointments/manage/${id}`, body)).status).toBe(200);
+      return (await db.auditEvent.findMany({where: {targetType: 'appointment'}, orderBy: {id: 'asc'}, select: {action: true, meta: true}})).map(e => [e.action, (e.meta as {parts?: string[]} | null)?.parts]);
+    };
+    const same = {...appointment(), hosts: []};
+    expect(await save(same)).toEqual([]);
+    expect(await save({...same, title: 'Longer call', recordMeeting: true, questions: [{label: 'Topic', kind: 'text'}]})).toEqual([['appointment_changed', ['name', 'recording', 'questions']]]);
+    const pool = {assignment: 'ROUND_ROBIN', hosts: [{userId: hostId}, {userId: adminId}]};
+    expect((await save(pool)).map(([action]) => action)).toEqual(['appointment_pool_changed']);
+    expect(await save({...pool, hosts: [...pool.hosts].reverse()})).toEqual([]);
+    expect(await save({...pool, minNoticeMin: 60})).toEqual([['appointment_changed', ['hours']]]);
   });
 
   it('a pool change never moves a booking: it stays with the host it was given to', async () => {

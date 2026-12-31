@@ -250,6 +250,18 @@ describe.skipIf(!DATABASE_URL)('events: staff (integration, real Postgres)', () 
     expect((await checkIn(e, code)).json.error).toBe('not_valid');
   });
 
+  it('a ticket its owner gave back stays on the list, and in Activity; seats nobody paid for don’t', async () => {
+    const e = await make({kinds: [seat({perPerson: 2}), seat({name: 'Paid', priceKey: 'long-50'})]});
+    const maria = await signUp(e, 'Maria', {quantity: 2});
+    const ben = await signUp(e, 'Ben', {kindId: (e.kinds as Json[])[1]!.id});
+    for (const t of [maria, maria, ben]) expect((await guest().post(`${t.api}/leave`)).status).toBe(200);
+    expect(await people(e, '?show=cancelled')).toEqual([expect.objectContaining({name: 'Maria', status: 'CANCELLED', reason: 'left', quantity: 2, refund: null})]);
+    expect(await people(e, '?show=cancelled&search=maria')).toHaveLength(1);
+    expect(await people(e, '')).toEqual([]);
+    expect(await one(e)).toMatchObject({confirmed: 0, held: 0, people: 0});
+    expect(await db.auditEvent.count({where: {action: 'event_ticket_left'}})).toBe(1);
+  });
+
   it('one person’s ticket is cancelled: they are told once, the seat is free, what they paid is owed until it went back', async () => {
     const e = await make({seats: 1, kinds: [seat({priceKey: 'short-20'})]});
     const t = await buy(e, 'Maria');

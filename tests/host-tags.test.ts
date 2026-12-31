@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {byKind, sameTag} from '../src/lib/host-tags';
+import {byKind, kindWords, sameTag} from '../src/lib/host-tags';
 import {canMatch, matchAnswer, matchOf, matchOption} from '../src/server/match';
 import type {LiveAppointment} from '../src/server/routes/appointments';
 import {parseMatch, parseTag} from '../src/server/routes/host-tags';
@@ -8,6 +8,10 @@ import {parseMatch, parseTag} from '../src/server/routes/host-tags';
 const question = (over: Record<string, unknown> = {}) => ({id: 7, label: 'Which language?', kind: 'select' as const, required: true, options: ['French', 'Greek'], showIf: null, ...over});
 
 describe('host tags', () => {
+  it('a kind in a sentence is in small letters, but MBA stays MBA', () => {
+    expect(['Language', 'MBA', 'MBA Topic', 'tax'].map(kindWords)).toEqual(['language', 'MBA', 'MBA topic', 'tax']);
+  });
+
   it('a tag needs a kind, a name and people from the list', () => {
     expect(parseTag({kind: ' Language ', name: 'Swiss   German', people: [3, 3, 4]})).toEqual({input: {kind: 'Language', name: 'Swiss German', people: [3, 4]}, fields: {}});
     expect(Object.keys(parseTag({}).fields)).toEqual(['kind', 'name']);

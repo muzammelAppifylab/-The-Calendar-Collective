@@ -118,7 +118,7 @@ export const errors: Same<typeof source> = {
 
   'err.noList': 'Hier gibt es keine Warteliste.',
   'err.dayPassed': 'Dieser Tag ist schon vorbei.',
-  'err.timesFree': 'An diesen Tagen ist bereits eine Zeit frei. Bitte wählen Sie sie im Kalender.',
+  'err.timesFree': 'Bitte wählen Sie eine Zeit im Kalender oder hier nur Tage, die voll sind. Tage mit freien Zeiten: {days}',
   'err.listFull': 'Die Warteliste ist voll. Bitte versuchen Sie es an einem anderen Tag erneut.',
   'err.noCalls': 'Hier sind zurzeit keine Anrufe möglich.',
   'err.nobodyFree': 'Gerade ist niemand frei. Bitte wählen Sie stattdessen eine Zeit.',

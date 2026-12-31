@@ -94,7 +94,7 @@ describe.skipIf(!DATABASE_URL)('ratings (integration, real Postgres)', () => {
     const asked = emails.filter(e => e.subject === 'How was Massage?');
     expect(asked.map(e => e.to)).toEqual(['maria10@example.test']);
     const path = await ratePath(first);
-    expect(asked[0]!.text).toContain(`Rate your visit: ${siteLink(path!)}`);
+    expect(asked[0]!.text).toContain(`Rate your appointment: ${siteLink(path!)}`);
     expect(asked[0]!.sent?.html).toContain('{{rating_url}}');
 
     expect((await set({ratingsEnabled: false})).status).toBe(200);

@@ -92,6 +92,15 @@ export async function bookPoll(db: PrismaClient, found: PollRow, timeId: number,
   });
 }
 
+/** "Ana Li and 2 more", after somebody was taken off a poll's booking: named after who still comes. Any other booking stays as it is. */
+export async function renamePollBooking(db: Pick<PrismaClient, 'pollVote' | 'booking'>, {id, appointmentId}: {id: number; appointmentId: number}): Promise<void> {
+  const coming = {poll: {bookingId: id, appointmentId}};
+  const guests = (await db.booking.findUnique({where: {id}, select: {guests: {select: {email: true}, take: L.guests}}}))?.guests ?? [];
+  const votes = await db.pollVote.findMany({where: {...coming, OR: [{email: {in: guests.map(g => g.email)}}, {extra: true}]}, select: {name: true}, orderBy: {id: 'asc'}, take: 500});
+  const [first, ...rest] = votes;
+  if (first) await db.booking.updateMany({where: {id, email: null, userId: null}, data: {firstName: first.name.slice(0, L.firstName), lastName: rest.length ? `and ${rest.length} more` : ''}});
+}
+
 /* ------------------------------- by itself ------------------------------- */
 
 export const POLL_LIST = 'poll-booking';
@@ -168,6 +177,7 @@ async function writeMaker(db: PrismaClient, poll: PollRow, notice: {key: string;
         text: notice.text,
         // Opens this poll, also where Meeting polls is switched off meanwhile.
         path: `/dashboard/appointments?poll=${poll.id}`,
+        button: 'See the poll',
         template: {ref: notice.ref, variables: {title: poll.appointment.title}},
       });
     } catch (error) {

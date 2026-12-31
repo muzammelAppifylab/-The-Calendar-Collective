@@ -112,8 +112,9 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
-          {card?.canEdit && contact && (
-            <Button icon="calendar" onClick={book}>
+          {/* There while it loads too: Close never moves under the pointer. */}
+          {(card ? card.canEdit : rights.manage && !saved.error) && (
+            <Button icon="calendar" disabled={!card || !contact} onClick={book}>
               Book
             </Button>
           )}

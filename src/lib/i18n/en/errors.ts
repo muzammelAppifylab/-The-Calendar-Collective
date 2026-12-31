@@ -79,7 +79,7 @@ export const errors = {
 
   'err.noRepeat': 'This service can’t be repeated. Book one time.',
   'err.howOften': 'Choose how often, and how many times.',
-  'err.maxVisits': {one: 'Book at most {count} visits at once.', other: 'Book at most {count} visits at once.'},
+  'err.maxVisits': {one: 'Book at most {count} appointment at once.', other: 'Book at most {count} appointments at once.'},
   'err.repeatGuests': 'Guests can be added to one booking, not to a repeat.',
   'err.extrasGone': 'A service you added can’t be combined with this one any more. Choose again.',
   'err.chainRepeat': 'Book several services, or repeat one: not both at once.',
@@ -118,7 +118,7 @@ export const errors = {
 
   'err.noList': 'This appointment has no waiting list.',
   'err.dayPassed': 'That day has passed.',
-  'err.timesFree': 'There is a free time in those days already. Choose it in the calendar.',
+  'err.timesFree': 'Choose a time in the calendar, or only days that are full. Days with free times: {days}',
   'err.listFull': 'The waiting list is full. Try again another day.',
   'err.noCalls': 'This appointment is not taking calls right now.',
   'err.nobodyFree': 'Nobody is free right now. Choose a time instead.',

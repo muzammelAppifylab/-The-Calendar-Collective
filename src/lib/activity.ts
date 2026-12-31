@@ -10,6 +10,9 @@ export interface ActivityRow extends AuditRow {
   targetNote?: string | null;
 }
 
+/** An email's subject as its name: without its `{{tags}}`. */
+export const withoutTags = (subject: string) => subject.replace(/\{\{[^{}]*\}\}/g, '…');
+
 /** "What": each kind is a FIXED list of audit actions (`grep -rn "audit(" src`). */
 export const ACTIVITY_KINDS = {
   accounts: ['user_registered', 'registered', 'email_verified', 'email_change_requested', 'email_change_cancelled', 'email_changed', 'account_deleted', 'host_profile_changed'],
@@ -54,6 +57,7 @@ export const ACTIVITY_KINDS = {
   ],
   appointments: [
     'appointment_created',
+    'appointment_changed',
     'appointment_type_changed',
     'appointment_deleted',
     'appointment_paused',
@@ -98,8 +102,8 @@ export const ACTIVITY_KINDS = {
     'one_off_link_revoked',
   ],
   bookings: ['booking_made', 'booking_approved', 'booking_confirmed_unpaid', 'booking_pay_extended', 'booking_declined', 'client_blocked', 'client_unblocked', 'booking_moved', 'booking_handed_over', 'booking_cancelled', 'booking_no_show', 'booking_note_saved', 'booking_refunded', 'booking_paid', 'booking_not_paid', 'booking_email_changed', 'booking_link_resent', 'booking_attended', 'booking_message_sent', 'booking_place_changed', 'booking_places_changed', 'booking_recording_saved', 'booking_session_cancelled', 'booking_set_cancelled', 'booking_move_asked', 'booking_guests_changed', 'booking_guest_no_show', 'booking_guest_came', 'booking_host_no_show', 'booking_host_came', 'bookings_cancel', 'bookings_no_show', 'bookings_approve', 'bookings_decline', 'connect_answered', 'waiting_removed', 'room_started', 'room_ended', 'poll_created', 'poll_closed', 'poll_opened', 'poll_chosen', 'poll_answer_removed', 'poll_deleted', 'booking_recording_shared', 'booking_recording_unshared', 'poll_changed'],
-  events: ['event_created', 'event_changed', 'event_cancelled', 'event_deleted', 'event_checked_in', 'event_arrival_changed', 'event_ticket_sent', 'event_ticket_cancelled', 'event_room_opened'],
-  payments: ['payments_provider_changed', 'payments_price_created', 'payments_price_archived', 'pay_link_created', 'pay_link_stopped', 'pay_link_opened', 'pay_link_sent', 'sale_refunded', 'package_created', 'package_edited', 'package_corrected', 'membership_corrected', 'coupon_created', 'coupon_stopped'],
+  events: ['event_created', 'event_changed', 'event_cancelled', 'event_deleted', 'event_checked_in', 'event_arrival_changed', 'event_ticket_sent', 'event_ticket_cancelled', 'event_ticket_left', 'event_room_opened'],
+  payments: ['payments_provider_changed', 'payments_price_created', 'payments_price_archived', 'pay_link_created', 'pay_link_stopped', 'pay_link_opened', 'pay_link_sent', 'sale_refunded', 'package_created', 'package_edited', 'package_deleted', 'package_corrected', 'membership_corrected', 'coupon_created', 'coupon_stopped'],
   contacts: ['contact_added', 'contact_erased', 'contact_edited', 'contact_listed', 'contact_note_added', 'contact_note_deleted', 'contacts_imported', 'contact_setup_changed', 'deal_added', 'deal_edited', 'deal_moved', 'deal_deleted', 'contacts_emailed', 'contact_message_saved', 'contact_message_deleted', 'contact_news_stopped'],
   webhooks: ['webhook_created', 'webhook_updated', 'webhook_on', 'webhook_off', 'webhook_secret_rotated', 'webhook_deleted', 'webhook_tested', 'webhook_sent_again', 'slack_on', 'slack_off', 'slack_tested', 'api_key_created', 'api_key_deleted', 'api_key_used'],
   downloads: ['booking_export_made', 'booking_export_downloaded', 'routing_history_exported'],

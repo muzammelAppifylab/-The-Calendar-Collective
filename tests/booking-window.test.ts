@@ -112,5 +112,10 @@ describe('the calendar on the page', () => {
     // Monday 20:00 in London is Tuesday there.
     expect(last('Europe/London', 'Asia/Tokyo')).toBe('2027-01-12');
     expect(last(undefined, 'Europe/London')).toBe('2027-01-09');
+    // A move ends with the membership: the day of its last moment, in the zone shown.
+    const move = (endsAt: string, tz: string) => bookableDays({windowDays: 60, endsAt} as PickerOptions, tz).lastDay;
+    expect(move('2027-01-20T00:00:00Z', 'Europe/London')).toBe('2027-01-19');
+    expect(move('2027-01-20T00:00:00Z', 'Asia/Tokyo')).toBe('2027-01-20');
+    expect(move('2027-06-01T00:00:00Z', 'Europe/London')).toBe('2027-03-09');
   });
 });

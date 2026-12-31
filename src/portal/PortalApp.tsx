@@ -27,6 +27,8 @@ const queryClient = new QueryClient({
       // One retry for a network blip; never for an answer the server meant (401, 403, 404, 422…).
       retry: (count, error) => count < 1 && !(error instanceof ApiError && error.status < 500),
     },
+    // Offline, a save fails at once and says so (api.ts), instead of waiting without a word for the connection.
+    mutations: {networkMode: 'always'},
   },
 });
 
@@ -54,6 +56,10 @@ installPageProgress();
 declare module '@tanstack/react-router' {
   interface Register {
     router: typeof router;
+  }
+  interface HistoryState {
+    /** Its list opened this booking (screens/bookings.tsx): closing it goes back there. */
+    bookingOpened?: boolean;
   }
 }
 

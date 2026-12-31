@@ -164,6 +164,8 @@ export interface BookingIcsInput {
   joinUrl: string | null;
   /** The invitee's manage page; null in a guest's file (a guest can't change the booking). */
   manageUrl: string | null;
+  /** What can be done there now: what its link is called. Left out: both. */
+  changes?: 'both' | 'cancel' | 'move' | null;
   /** Its guests (the invitee's file: every guest; a guest's file: that guest). */
   attendees?: IcsAttendee[];
   /** This site's host, for the UID. */
@@ -178,10 +180,17 @@ export function joinIcs(files: readonly string[]): string {
   return `${published.slice(0, published.indexOf('BEGIN:VEVENT'))}${events.join('')}END:VCALENDAR\r\n`;
 }
 
+/** The line with the way to its manage page. */
+const manageLine = ({t, manageUrl: link, changes = 'both'}: BookingIcsInput): string | null => {
+  if (!link) return null;
+  if (t) return changes === 'both' ? t('entry.change', {link}) : t(`entry.link.${changes ?? 'none'}`, {link});
+  return `${changes === 'both' ? 'Change or cancel' : changes === 'cancel' ? 'Cancel' : changes === 'move' ? 'Change' : 'See your booking'}: ${link}`;
+};
+
 /** The calendar file of one booking, as its invitee's link (or a guest's) serves it. */
 export function bookingIcs(b: BookingIcsInput): string {
   const cancelled = b.status === 'CANCELLED';
-  const description = [!cancelled && b.text ? `${b.text}\n` : null, !cancelled && b.joinUrl ? (b.t ? b.t('mail.join', {link: b.joinUrl}) : `Join: ${b.joinUrl}`) : null, b.manageUrl ? (b.t ? b.t('entry.change', {link: b.manageUrl}) : `Change or cancel: ${b.manageUrl}`) : null].filter(Boolean).join('\n');
+  const description = [!cancelled && b.text ? `${b.text}\n` : null, !cancelled && b.joinUrl ? (b.t ? b.t('mail.join', {link: b.joinUrl}) : `Join: ${b.joinUrl}`) : null, manageLine(b)].filter(Boolean).join('\n');
   return buildIcs({
     uid: bookingUid(b.id, b.siteHost),
     title: b.title,

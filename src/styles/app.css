@@ -511,6 +511,7 @@ main.app-gate {
 
 /* The screen's big title in the content, as Zapier's "Zap history" (the top bar holds the small <h1>). */
 .page-header h2 {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: clamp(1.5rem, 1.2rem + 1vw, 1.875rem);
   font-weight: 700;
@@ -709,11 +710,11 @@ main.app-gate {
   padding: 1rem 1.25rem 1.25rem;
 }
 
-.card-body > :first-child {
+.card-body > :first-child:not(dialog) {
   margin-top: 0;
 }
 
-.card-body > :last-child {
+.card-body > :last-child:not(dialog) {
   margin-bottom: 0;
 }
 
@@ -1506,6 +1507,17 @@ main.app-gate {
     padding: 0.3rem 0;
     border: 0;
     text-align: end;
+    overflow-wrap: anywhere;
+  }
+
+  /* The small second line goes under the value, not beside it. */
+  .data-table td:has(> .cell-sub) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .data-table td > .cell-sub {
+    flex: 0 0 100%;
   }
 
   .data-table td:first-child {
@@ -1519,6 +1531,7 @@ main.app-gate {
     color: var(--muted);
     font-size: 0.8rem;
     text-align: start;
+    overflow-wrap: normal;
   }
 
   .data-table td.cell-actions {
@@ -1762,6 +1775,13 @@ legend > .field-label-row {
   box-shadow: var(--focus-ring);
 }
 
+.field input:disabled,
+.field textarea:disabled {
+  background: var(--hover);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
 .checkbox {
   display: flex;
   align-items: flex-start;
@@ -1936,7 +1956,7 @@ legend > .field-label-row {
     background-color 0.15s ease;
 }
 
-.radio-card:hover {
+.radio-card:hover:not(:has(input:disabled)) {
   border-color: var(--muted);
 }
 
@@ -1956,7 +1976,8 @@ legend > .field-label-row {
   box-shadow: var(--focus-ring);
 }
 
-.radio-card[data-disabled] {
+.radio-card[data-disabled],
+.radio-card:has(input:disabled) {
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -2145,9 +2166,15 @@ legend > .field-label-row {
   padding: 1.125rem 1.25rem 0;
 }
 
+.modal-head > div,
+.drawer-head > div {
+  min-width: 0;
+}
+
 .modal-head h2,
 .drawer-head h2 {
   margin: 0;
+  overflow-wrap: anywhere;
   font-size: 1.1rem;
   font-weight: 600;
 }
@@ -2169,6 +2196,10 @@ legend > .field-label-row {
 .modal-text {
   margin: 0;
   color: var(--muted);
+}
+
+.modal-text > .field {
+  margin-top: 1rem;
 }
 
 .cancel-email {
@@ -2419,6 +2450,7 @@ legend > .field-label-row {
   color: var(--ink);
   font-size: 0.9rem;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .menu-header-email {
@@ -2507,6 +2539,7 @@ legend > .field-label-row {
   margin: 0.1rem 0 0;
   font-size: 0.8rem;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .list-row-end {
@@ -2716,6 +2749,7 @@ legend > .field-label-row {
 }
 
 .account-screen .account-who-name {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 1.05rem;
   font-weight: 600;
@@ -3271,6 +3305,22 @@ legend > .field-label-row {
   }
 }
 
+/* A phone: "12:00 PM" needs the room the spacing takes. */
+@container (max-width: 24rem) {
+  .appt-form .hours-range {
+    gap: var(--space-1);
+  }
+
+  .appt-form .hours-time select {
+    padding-inline-start: 0.5rem;
+    padding-inline-end: 1.4rem;
+  }
+
+  .appt-form .hours-time .select-chevron {
+    inset-inline-end: 0.25rem;
+  }
+}
+
 /* Date-specific hours: date → hours (or Unavailable) → remove. */
 .appt-form .overrides-editor .editor-head {
   align-items: flex-start;
@@ -3358,7 +3408,17 @@ legend > .field-label-row {
   opacity: 0;
 }
 
-.appt-form .tag-swatch:hover .tag-swatch-mark {
+/* Only to look at: only the picked one keeps its colour. */
+.appt-form .tag-swatch:has(input:disabled),
+.appt-form .tag-swatch-input:disabled {
+  cursor: not-allowed;
+}
+
+.appt-form .tag-swatch-input:disabled:not(:checked) + .tag-swatch-mark {
+  opacity: 0.3;
+}
+
+.appt-form .tag-swatch:hover:not(:has(input:disabled)) .tag-swatch-mark {
   box-shadow: 0 0 0 2px var(--card), 0 0 0 3px var(--line-strong);
 }
 
@@ -4037,5 +4097,112 @@ legend > .field-label-row {
 
   .list-filter .select select {
     max-width: none;
+  }
+}
+
+/* ---- On paper: the screen without what is only pressed. The calendar takes one landscape page. ---- */
+@page calendar {
+  size: landscape;
+  margin: 10mm;
+}
+
+@media print {
+  .app-topbar,
+  .app-sidebar,
+  .app-scrim,
+  .toasts,
+  .page-header-actions,
+  .list-bar,
+  .tab-list,
+  .app-shell .segmented,
+  .app-shell .button,
+  .app-shell .icon-button,
+  .app-shell .menu-trigger {
+    display: none;
+  }
+
+  .app-shell {
+    display: block;
+    min-height: 0;
+  }
+
+  .app-shell .app-content {
+    max-width: none;
+    padding: 0;
+  }
+
+  .app-page:has(.cal) {
+    page: calendar;
+  }
+
+  .app-page:has(.cal) .page-header p {
+    display: none;
+  }
+
+  .app-shell .cal {
+    gap: var(--space-2);
+    break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Every hour, on one page: the more hours shown, the lower each is. */
+  .app-shell .cal-time-body {
+    --hour: min(3.25rem, calc(130mm / var(--hours, 10)));
+    max-height: none;
+    overflow: visible;
+  }
+
+  .app-shell .cal-cell {
+    height: 22mm;
+  }
+
+  .app-shell .cal-chip {
+    min-height: 1.1rem;
+  }
+
+  .app-shell .cal-daynum {
+    height: 1.25rem;
+  }
+
+  .app-shell .cal-event {
+    padding-block: 1px;
+    font-size: 0.68rem;
+    line-height: 1.15;
+  }
+
+  /* An open drawer (a booking's details) is what is printed, whole: not the list under it. */
+  body:has(dialog.drawer[open]) .app-shell {
+    /* Holds its hidden labels too: they made a page of their own. */
+    position: relative;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+
+  dialog.drawer[open] {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    visibility: visible;
+  }
+
+  dialog.drawer[open]::backdrop,
+  dialog.drawer[open] :is(.button, .icon-button, .drawer-foot) {
+    display: none;
+  }
+
+  dialog.drawer[open] .drawer-box {
+    display: block;
+    height: auto;
+    border: 0;
+    box-shadow: none;
+  }
+
+  dialog.drawer[open] .drawer-body {
+    overflow: visible;
   }
 }

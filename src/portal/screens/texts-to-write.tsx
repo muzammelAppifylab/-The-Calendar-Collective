@@ -58,7 +58,7 @@ export function TextsToWriteGroup({settings, readOnly}: {settings: BookingSettin
             />
           </Field>
         )}
-        {query.error ? (
+        {query.isLoadingError ? (
           <ErrorNote error={query.error} title="The texts could not load" />
         ) : query.isPending ? (
           <LoadingBlock rows={3} />

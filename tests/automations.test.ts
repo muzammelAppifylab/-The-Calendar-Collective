@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {type ConditionFacts, conditionsMet, DEFAULT_TEXTS, describeConditions, describeWhen, offsetUnit, parseConditions, readableTags, READY_TEXTS, templateProblem, TRIGGERS} from '../src/lib/automations';
+import {type ConditionFacts, conditionsMet, DEFAULT_TEXTS, describeConditions, describeWhen, isReadyText, offsetUnit, parseConditions, readableTags, RATING_TEXT, READY_TEXTS, standardText, templateProblem, TRIGGERS} from '../src/lib/automations';
 import {BUILT_IN_EMAILS, EMAIL_GROUPS, secondEmail} from '../src/lib/built-in-emails';
 import {LANGS} from '../src/lib/i18n/languages';
 import {noticePlan, noticeVerdict, ruleText} from '../src/server/automations';
@@ -117,10 +117,31 @@ describe('what a new automation starts with', () => {
         expect([said.subject === rule.subject, said.body === rule.body], `${lang} ${trigger}`).toEqual([false, false]);
       }
     }
+    // What ours said before the words of a no-show were kinder is still nobody's own.
+    const before = 'Hi {{invitee_name}},\n\nYou were marked as not attending {{event}} on {{when}}.\nYou can book another time any day.\n{{booking_url}}';
+    expect([isReadyText('body', before), ruleText({rule: {recipient: 'guest', subject: 'Mine', body: before}, booking}, clientLanguage('de')).body]).toEqual([true, ruleText({rule: {recipient: 'guest', ...READY_TEXTS.guest.no_show}, booking}, clientLanguage('de')).body]);
     // The reminder's words on another moment (as they were made before) are still ours; the owner's own never change.
     expect(ruleText({rule: {recipient: 'guest', ...DEFAULT_TEXTS.guest}, booking}, clientLanguage('es')).subject).toBe('Recordatorio: {{event}}');
     expect(ruleText({rule: {recipient: 'guest', subject: 'Mine', body: READY_TEXTS.guest.ended.body}, booking}, clientLanguage('de'))).toEqual({subject: 'Mine', body: 'Guten Tag {{invitee_name}},\n\nVielen Dank für Ihren Termin: {{event}}.', written: 'de'});
   });
+});
+
+it('goes back to the standard text only from words that are not ours, and to those of its own moment and reader', () => {
+  const rule = {trigger: 'booked', recipient: 'guest', askRating: false, ...READY_TEXTS.guest.booked} as const;
+  expect(standardText(rule)).toBeNull();
+  expect(standardText({...rule, body: `${rule.body}\n`})).toBeNull();
+  expect(standardText({...rule, body: 'Mine'})).toBe(READY_TEXTS.guest.booked);
+  expect(standardText({...rule, subject: ''})).toBe(READY_TEXTS.guest.booked);
+  for (const recipient of ['host', 'address'] as const) {
+    expect(standardText({...rule, recipient, ...READY_TEXTS.host.booked})).toBeNull();
+    expect(standardText({...rule, recipient, subject: 'Mine'})).toBe(READY_TEXTS.host.booked);
+  }
+  // The reminder's words on another moment, as some were made before, are ours too.
+  expect(standardText({...rule, ...DEFAULT_TEXTS.guest})).toBeNull();
+  // The rating email has its own; a change to the contact has none.
+  expect(standardText({...rule, trigger: 'ended', askRating: true, ...RATING_TEXT})).toBeNull();
+  expect(standardText({...rule, trigger: 'ended', askRating: true, ...RATING_TEXT, body: 'Mine'})).toBe(RATING_TEXT);
+  expect(standardText({...rule, subject: '', body: '', action: {kind: 'list_add', listId: 1}})).toBeNull();
 });
 
 describe('the emails a booking sends by itself', () => {
@@ -173,6 +194,9 @@ describe('only if', () => {
     expect(met({kind: 'host', ids: [8]}, {kind: 'visit', is: 'again'})).toBe(false);
     expect(met({kind: 'answer', questionId: 4, is: true, value: 'tax'})).toBe(true);
     expect(met({kind: 'answer', questionId: 5, is: true, value: 'blue'})).toBe(true);
+    // Renamed since: a booking made before still has the old name.
+    expect(met({kind: 'answer', questionId: 4, is: true, value: 'Taxes', was: ['Tax']})).toBe(true);
+    expect(met({kind: 'answer', questionId: 4, is: false, value: 'Taxes', was: ['Tax']})).toBe(false);
     // Not answered is "is not".
     expect(met({kind: 'answer', questionId: 9, is: false, value: 'x'})).toBe(true);
     expect(met({kind: 'moon'} as never)).toBe(false);
@@ -180,10 +204,11 @@ describe('only if', () => {
 
   it('is stored clean, and said in words', () => {
     expect(parseConditions([{kind: 'service', ids: [2, 2], more: 1}], false)).toEqual({conditions: [{kind: 'service', ids: [2]}]});
+    expect(parseConditions([{kind: 'answer', questionId: 1, value: 'Taxes', was: ['Tax', 3, '']}], true)).toEqual({conditions: [{kind: 'answer', questionId: 1, is: true, value: 'Taxes', was: ['Tax']}]});
     expect(parseConditions([{kind: 'length', minutes: [0]}], false)).toHaveProperty('error');
     expect(parseConditions([{kind: 'price', is: 'cheap'}], false)).toHaveProperty('error');
     const names = {service: () => 'Intro call', host: () => undefined, question: () => 'Topic'};
-    expect(describeConditions([{kind: 'visit', is: 'first'}, {kind: 'answer', questionId: 1, is: false, value: 'tax'}], names)).toBe('only if it is their first visit and “Topic” is not “tax”');
+    expect(describeConditions([{kind: 'visit', is: 'first'}, {kind: 'answer', questionId: 1, is: false, value: 'tax'}], names)).toBe('only if it is their first appointment and “Topic” is not “tax”');
     expect(describeConditions([], names)).toBe('');
   });
 });

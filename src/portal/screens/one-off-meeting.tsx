@@ -96,6 +96,8 @@ export function OneOffMeetingDrawer({open, onClose}: {open: boolean; onClose: ()
     <Drawer
       open={open}
       onClose={close}
+      // Made: nothing is lost by closing it.
+      unsaved={made ? false : undefined}
       dismissible={!make.isPending}
       title="One-off meeting"
       description="For one person: they get a link, choose a time in your hours, and the link stops working."
@@ -149,7 +151,7 @@ export function OneOffMeetingDrawer({open, onClose}: {open: boolean; onClose: ()
           )}
           {hosts.canPick && (hosts.data?.users.length ?? 0) > 1 && (
             <Field id="f-hostId" label="Whose hours" error={form.error('hostId')}>
-              <Select {...form.field('hostId')} options={[{value: '', label: 'Mine'}, ...hosts.data!.users.filter(u => u.id !== viewerId).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}))]} />
+              <Select {...form.field('hostId')} options={[{value: '', label: 'Mine'}, ...hosts.data!.users.filter(u => u.id !== viewerId && u.canHost !== false).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}))]} />
             </Field>
           )}
           <Field id="f-lastDay" label="Last day to book" error={form.error('lastDay')} hint="They choose a free time up to this day, in the host’s usual hours.">

@@ -27,7 +27,7 @@ export const NOTICE_LABELS: Record<keyof NoticeChoices, {title: string; descript
   cancelled: {title: 'Cancelled bookings', description: 'Always sent when a refund is owed.'},
   request: {title: 'Requests', description: 'Somebody waits for your yes or no.'},
   reminder: {title: 'Reminders', description: 'Before your bookings start, when the site sends them.'},
-  lowRating: {title: 'Low ratings', description: 'A client gave one of your visits 1 or 2 stars.'},
+  lowRating: {title: 'Low ratings', description: 'A client gave one of your appointments 1 or 2 stars.'},
   monthly: {title: 'Monthly summary', description: 'On the 1st: last month’s bookings, cancellations and no-shows.'},
 };
 

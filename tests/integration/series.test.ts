@@ -3,7 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, emails, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** One service booked several times in one go (K1): all or nothing, one email, one place to see them. */
 
@@ -30,6 +30,7 @@ describe.skipIf(!DATABASE_URL)('a booking that repeats (integration, real Postgr
     expect((await owner.request('PUT', `/site-api/admin/users/${host}/roles`, {roles: ['member', 'admin']})).status).toBe(200);
     await db.user.createMany({data: ['Ana', 'Ben'].map(name => ({email: `${name.toLowerCase()}@example.test`, passwordHash: 'x', name}))});
     pool = await Promise.all(['ana', 'ben'].map(n => userId(`${n}@example.test`)));
+    await letHost(...pool);
   });
 
   const service = async (over: Record<string, unknown> = {}) => {

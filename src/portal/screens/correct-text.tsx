@@ -55,7 +55,7 @@ export function CorrectText({settings, readOnly}: {settings: BookingSettings; re
           </Field>
         )}
         <SearchInput label={`Search the ${englishName(lang)} texts`} value={search} dir="auto" maxLength={200} autoComplete="off" placeholder="Words you saw" onChange={event => setSearch(event.target.value)} onKeyDown={event => event.key === 'Enter' && event.preventDefault()} />
-        {query.error ? (
+        {query.isLoadingError ? (
           <ErrorNote
             error={query.error}
             title="The texts could not load"

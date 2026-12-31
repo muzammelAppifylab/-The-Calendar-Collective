@@ -4,7 +4,7 @@ import '../../src/server/background';
 import {serviceHosts, type ServiceListItem, SERVICES_MAX} from '../../src/lib/services';
 import type {Prisma} from '../../src/generated/prisma/client';
 import {app} from '../../src/server/app';
-import {Browser, configureEnv, DATABASE_URL, db, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, letHost, resetDatabase, signedIn, userId} from './support/harness';
 
 /**
  * What a client can book (`GET /site-api/services`, `/services/`) against a real Postgres: only LIVE, PUBLIC,
@@ -44,6 +44,7 @@ describe.skipIf(!DATABASE_URL)('the services list (integration, real Postgres)',
     await signedIn(app, 'sam@example.test', undefined, '203.0.113.2');
     maya = await userId('maya@example.test');
     sam = await userId('sam@example.test');
+    await letHost(maya, sam);
     await db.user.update({where: {id: maya}, data: {name: 'Maya Okafor'}});
     await db.user.update({where: {id: sam}, data: {name: 'Sam Rivera'}});
   });

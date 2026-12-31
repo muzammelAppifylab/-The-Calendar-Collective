@@ -2,7 +2,12 @@ import type {emails as source} from '../en/emails';
 import type {Same} from '../translate';
 
 export const emails: Same<typeof source> = {
-  'mail.open': 'Apri',
+  'mail.open.change': 'Modifica o annulla',
+  'mail.open.booking': 'Vedi la prenotazione',
+  'mail.open.request': 'Vedi la richiesta',
+  'mail.open.pay': 'Completa il pagamento',
+  'mail.open.wait': 'Vedi il suo posto',
+  'mail.open.meeting': 'Vedi l’appuntamento',
   'mail.hi': 'Buongiorno {name},',
   'mail.hiThere': 'Buongiorno,',
   'mail.hello': 'Buongiorno,',
@@ -21,6 +26,7 @@ export const emails: Same<typeof source> = {
   'mail.map': 'Apri in mappe: {link}',
   'mail.whereAsk': 'Dove: di persona (le comunicheremo il luogo).',
   'mail.callHost': 'Telefono: chiami il numero {number}.',
+  'mail.callLater': 'Telefono: è lei a chiamare. Riceverà il numero a prenotazione confermata.',
   'mail.hostCallsOn': 'Telefono: la chiameremo noi al suo numero che termina con {digits}.',
   'mail.hostCalls': 'Telefono: la chiameremo noi.',
   'mail.join': 'Partecipa: {link}',
@@ -65,6 +71,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled': 'La sua prenotazione per {title} di {when} è annullata.',
   'mail.cancelledByHost': 'Abbiamo dovuto annullare la sua prenotazione per {title} di {when}.',
   'mail.refund': 'Il suo pagamento sarà rimborsato.',
+  'mail.slotBack': 'Il suo credito torna nel suo pacchetto.',
   'mail.fileCancels': 'Se l’ha aggiunta al suo calendario, il file di calendario nell’e-mail di conferma ora la annulla.',
   'mail.tellGuests': 'Non scriviamo a chi viene con lei: avvisi lei queste persone, per favore.',
   'mail.tellGuestsFile': 'Non scriviamo a chi viene con lei: avvisi lei queste persone, per favore. I loro file di calendario mostrano già la modifica.',
@@ -77,7 +84,8 @@ export const emails: Same<typeof source> = {
   'mail.fileMovedChange': 'Il file di calendario nell’e-mail di conferma ha già il nuovo orario. Per cambiarlo ancora, usi il link nell’e-mail di conferma.',
 
   'mail.missed.subject': 'Ci è mancata la sua presenza: {title}',
-  'mail.missed': 'Risulta assente per {title} di {when}.',
+  'mail.missed': 'Ci è mancata la sua presenza: {title} di {when}.',
+  'mail.missed.again': 'Se ha avuto un imprevisto, può prenotare di nuovo quando vuole.',
   'mail.mistake.subject': 'Un nostro errore: {title}',
   'mail.mistake': 'Le abbiamo scritto che risultava assente per {title} di {when}. È stato un nostro errore ed è già corretto. Non deve fare nulla.',
 
@@ -127,6 +135,7 @@ export const emails: Same<typeof source> = {
     other: 'Le sue {count} prenotazioni per {title} sono confermate.',
   },
   'mail.set.link': 'Il link in questa e-mail le mostra tutte: ne modifichi una o annulli tutte quelle rimaste.',
+  'mail.set.linkOnly': 'Il link in questa e-mail le mostra tutte.',
   'mail.set.calendar': 'Aggiungi tutte al calendario (Apple, Outlook)',
   'mail.set.cancelled.subject': {one: 'Annullata: {count} prenotazione', many: 'Annullate: {count} prenotazioni', other: 'Annullate: {count} prenotazioni'},
   'mail.set.cancelled': {one: 'La sua prenotazione è annullata.', many: 'Le sue {count} prenotazioni sono annullate.', other: 'Le sue {count} prenotazioni sono annullate.'},

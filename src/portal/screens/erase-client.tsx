@@ -34,6 +34,8 @@ export function useEraseClient() {
       if (!ok) return;
       toast.success('Their details are erased.');
       onErased?.();
+      // Nothing of theirs is asked for again: it would answer 404.
+      queryClient.removeQueries({predicate: q => q.queryKey[0] === 'contacts' && q.queryKey.includes(id)});
       void queryClient.invalidateQueries({queryKey: ['contacts']});
       void queryClient.invalidateQueries({queryKey: ['bookings']});
     });

@@ -78,6 +78,7 @@ import {memberColumns, memberSelect, parseMembers} from '../member-booking';
 import {sellingCatalogue} from '../payments/settings';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
+import {bookableHosts, CAN_HOST, CANT_HOST, HAS_HOST} from '../host-people';
 import {copyOf, managedNow, managedProblems, managedSelect, pushTemplate} from '../managed';
 import {type LiveMatch, matchOf, matchOption, matchSelect, narrow} from '../match';
 import {isPaused, pauseColumns, pausedNow} from '../paused';
@@ -429,9 +430,10 @@ export async function clearAppointmentCaches(db: PrismaClient, where: Prisma.App
   const rows = await db.appointment.findMany({where, select: {slug: true}, orderBy: {id: 'desc'}, take: 500});
   await Promise.all(rows.map(a => cache.del(cacheKey(a.slug))));
 }
-/** This person's account was suspended or is active again: every service they host, alone or with others, is read again. */
-export async function clearHostCaches(db: PrismaClient, userId: number): Promise<void> {
-  await Promise.all([clearAppointmentCaches(db, {OR: [{hostId: userId}, {pool: {some: {userId}}}]}), clearSitemap()]);
+/** These people were suspended, are active again, or their roles changed: every service they host, alone or with others, is read again. */
+export async function clearHostCaches(db: PrismaClient, ...ids: number[]): Promise<void> {
+  if (!ids.length) return;
+  await Promise.all([clearAppointmentCaches(db, {OR: [{hostId: {in: ids}}, {pool: {some: {userId: {in: ids}}}}]}), clearSitemap()]);
 }
 /** The sitemap lists (LIVE, PUBLIC standard appointments, and the host and team pages listing them); cleared by every save. */
 const SITEMAP_KEY = 'appointment:sitemap:v3';
@@ -517,7 +519,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
   const ids = [...new Set([row.hostId, ...(pooled ? row.pool.map(p => p.userId) : [])].filter((id): id is number => typeof id === 'number'))];
   const [users, profiles, groups] = ids.length
     ? await Promise.all([
-        db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, name: true}, take: ids.length}),
+        bookableHosts(db, ids),
         db.hostProfile.findMany({where: {userId: {in: ids}}, select: {userId: true, ...limitSelect}, take: ids.length}),
         groupsOf(db, row.id, ids),
       ])
@@ -525,7 +527,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
   const names = new Map(users.map(u => [u.id, u.name]));
   const limitsBy = new Map(profiles.map(p => [p.userId, limitsOf(p)]));
   const profile = row.hostId ? limitsBy.get(row.hostId) : undefined;
-  // A host who is no longer an active user is left out of the pool (never booked, never required).
+  // A host who is no longer an active user, or has no role that hosts, is left out of the pool (never booked, never required).
   const pool: LivePoolHost[] = pooled
     ? row.pool.filter(p => names.has(p.userId)).map(p => ({userId: p.userId, name: names.get(p.userId)!, priority: p.priority, hostLimits: limitsBy.get(p.userId) ?? null, groups: groups.get(p.userId) ?? [], ownPlaces: ownKindsOf(p), fixed: p.fixed}))
     : [];
@@ -712,7 +714,7 @@ export const memberOf = (p: LivePoolHost, years: LoadedIntervals['years']): Pool
 
 type IntervalRow = {
   host_id: number;
-  /** Booked, held, busy (`rr_count`: who covers it), a year's count (`rr_count`: in all, `priority`: of this service), a standing (`minutes`: the share). */
+  /** Booked, held (`rr_count`: `KEPT`), busy (`rr_count`: who covers it), a year's count (`rr_count`: in all, `priority`: of this service), a standing (`minutes`: the share). */
   kind: 'b' | 'h' | 'x' | 'y' | 'r';
   appointment_id: number | null;
   start_min: number | null;
@@ -732,7 +734,80 @@ export interface LoadedIntervals {
   years: Map<number, YearCounts>;
   /** Time off for which the host named a colleague. */
   covered: {hostId: number; from: number; to: number; by: number}[];
+  /** Seats kept from a waiting-list offer, already in `intervals` and `years` (only when holds were asked for). */
+  kept: KeptSeat[];
 }
+
+/** One seat kept from a waiting-list offer on one calendar (several people may have one in the same group session). */
+export interface KeptSeat {
+  hostId: number;
+  appointmentId: number;
+  startMs: number;
+  /** What it added to the calendar's intervals. */
+  parts: Interval[];
+  /** It is a meeting of its own, so it takes a place under the limits; false: people already booked that session. */
+  counts: boolean;
+}
+
+/**
+ * SQL: hold `h` (`slot_holds`) is a time kept for somebody on a waiting list. They were told that it is theirs, so it takes a
+ * place under the meeting limits, as their booking will. A time kept while a form is filled in only blocks its own minutes:
+ * a day would look full for ten minutes because somebody opened a form. (Only an offer ends the same moment as its entry's.)
+ */
+export const isKeptOffer = (h: Prisma.Sql) => Prisma.sql`EXISTS (SELECT 1 FROM "waitlist_entries" we WHERE we."appointment_id" = ${h}."appointment_id"
+  AND we."offer_until" > now() AND we."offer_until" = ${h}."expires_at" AND floor(EXTRACT(EPOCH FROM we."offer_start") / 60)::bigint = (${h}."seat_key" & 4294967295))`;
+
+/** SQL: the minutes of the meeting hold `h` is for, its service's buffer not counted. */
+export const heldMinutes = (h: Prisma.Sql) =>
+  Prisma.sql`(floor(EXTRACT(EPOCH FROM ${h}."blocked_to") / 60)::bigint - (${h}."seat_key" & 4294967295) - (SELECT ha."buffer_after_min" FROM "appointments" ha WHERE ha."id" = ${h}."appointment_id"))::int`;
+
+const yearOf = (a: Pick<LiveAppointment, 'timezone'>, ms: number) => Number(dateIn(ms, a.timezone).slice(0, 4));
+
+/** Adds a time kept from an offer to what was read for `a`: its minutes are taken, and it is a meeting for every limit. */
+export function addKept(loaded: LoadedIntervals, a: LiveAppointment, k: {hostId: number; appointmentId: number; startMs: number; from: number; to: number; minutes: number; counts: boolean}): void {
+  const list = loaded.intervals.get(k.hostId);
+  if (!list) return;
+  const {appointmentId, startMs, minutes} = k;
+  const held: Interval = {appointmentId, startMs, from: k.from, to: k.to, held: true, minutes};
+  list.push(held);
+  const same = loaded.kept.find(x => x.hostId === k.hostId && x.appointmentId === appointmentId && x.startMs === startMs);
+  if (same) {
+    same.parts.push(held);
+    return;
+  }
+  const seat: KeptSeat = {hostId: k.hostId, appointmentId, startMs, parts: [held], counts: k.counts};
+  loaded.kept.push(seat);
+  if (!k.counts) return;
+  // What the limits count: a held interval is left out of them (slots.ts), so the meeting is said once more, as one that is
+  // in no time's way and nobody's seat (a millisecond past its start; it blocks nothing and start times never fit around it).
+  const meeting: Interval = {appointmentId, startMs: startMs + 1, from: 0, to: 0, minutes};
+  seat.parts.push(meeting);
+  list.push(meeting);
+  const years = loaded.years.get(k.hostId);
+  if (years) {
+    const year = (years[yearOf(a, startMs)] ??= {own: 0, all: 0});
+    year.all += 1;
+    if (appointmentId === a.id) year.own += 1;
+  }
+}
+
+/** What was read for `a`, as if the kept seats `gone` were let go. */
+export function withoutKept(loaded: LoadedIntervals, a: LiveAppointment, gone: (k: KeptSeat) => boolean): LoadedIntervals {
+  const out = loaded.kept.filter(gone);
+  if (!out.length) return loaded;
+  const parts = new Set(out.flatMap(k => k.parts));
+  const intervals = new Map([...loaded.intervals].map(([host, list]) => [host, list.filter(iv => !parts.has(iv))]));
+  const years = new Map([...loaded.years].map(([host, of]) => [host, Object.fromEntries(Object.entries(of).map(([y, n]) => [y, {...n}])) as YearCounts]));
+  for (const k of out) {
+    const year = k.counts ? years.get(k.hostId)?.[yearOf(a, k.startMs)] : undefined;
+    if (!year) continue;
+    year.all -= 1;
+    if (k.appointmentId === a.id) year.own -= 1;
+  }
+  return {...loaded, intervals, years, kept: loaded.kept.filter(k => !out.includes(k))};
+}
+/** `rr_count` of a held row: kept from an offer, in a session people booked already or as a meeting of its own. */
+const KEPT = {seat: 1, meeting: 2} as const;
 
 /** SQL: busy block `x` counts for service `id`: it isn't from a calendar set not to block it. */
 export const blocksService = (id: number | Prisma.Sql, x: Prisma.Sql) =>
@@ -762,17 +837,27 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
       SELECT "user_id", 'r', NULL, NULL, "last_assigned_at", NULL, "rr_count", "priority"::int, "share"::int
       FROM "appointment_hosts" WHERE "appointment_id" = ${a.id} AND "active" AND NOT "fixed"`
     : Prisma.empty;
-  // What clients see: a time somebody is filling the form in for is not offered to others (a group keeps its other seats).
+  // A limit a year: counted here, meeting by meeting it would be thousands of rows.
+  const [y1, y2] = [Number(dateIn(range.start, a.timezone).slice(0, 4)), Number(dateIn(range.end, a.timezone).slice(0, 4))];
+  const byYear = all.some(l => l?.year);
+  const [heldFrom, heldTo] = byYear
+    ? [new Date(Math.min(window.start.getTime(), zonedToUtc(`${y1}-01-01`, 0, a.timezone).getTime())), new Date(Math.max(window.end.getTime(), zonedToUtc(`${y2 + 1}-01-01`, 0, a.timezone).getTime()))]
+    : [window.start, window.end];
+  // What clients see: a time somebody is filling the form in for is not offered to others (a group keeps its other seats), and
+  // one kept from a waiting-list offer counts for the limits too (`addKept`).
   const held = withHolds
     ? Prisma.sql`
       UNION ALL
-      SELECT "host_id", 'h', ("seat_key" >> 32)::int, ("seat_key" & 4294967295)::int, "blocked_from", "blocked_to", NULL, NULL, NULL
-      FROM "slot_holds" WHERE "host_id" = ANY(${keys}::int[]) AND "expires_at" > now()
-        AND "blocked_from" < ${window.end}::timestamptz AND "blocked_to" > ${window.start}::timestamptz`
+      SELECT sh."host_id", 'h', (sh."seat_key" >> 32)::int, (sh."seat_key" & 4294967295)::int, sh."blocked_from", sh."blocked_to",
+        CASE WHEN NOT o."kept" THEN NULL WHEN EXISTS (
+          SELECT 1 FROM "booking_hosts" h WHERE h."host_id" = sh."host_id" AND h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."seat_key" = sh."seat_key"
+            AND h."booking_id" <> ${except} AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(sh."blocked_from", sh."blocked_to")
+        ) THEN ${KEPT.seat}::int ELSE ${KEPT.meeting}::int END, NULL, CASE WHEN o."kept" THEN ${heldMinutes(Prisma.sql`sh`)} END
+      FROM "slot_holds" sh CROSS JOIN LATERAL (SELECT ${isKeptOffer(Prisma.sql`sh`)} AS "kept") o
+      WHERE sh."host_id" = ANY(${keys}::int[]) AND sh."expires_at" > now()
+        AND sh."blocked_from" < ${heldTo}::timestamptz AND sh."blocked_to" > ${heldFrom}::timestamptz`
     : Prisma.empty;
-  // A limit a year: counted here, meeting by meeting it would be thousands of rows.
-  const [y1, y2] = [Number(dateIn(range.start, a.timezone).slice(0, 4)), Number(dateIn(range.end, a.timezone).slice(0, 4))];
-  const yearly = all.some(l => l?.year)
+  const yearly = byYear
     ? Prisma.sql`
       UNION ALL
       SELECT k."host", 'y', y."year", NULL, NULL, NULL, y."all", y."own", NULL
@@ -813,6 +898,8 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
   const standings: RrStanding[] = [];
   const years: LoadedIntervals['years'] = all.some(l => l?.year) ? new Map(keys.map(k => [k, {}])) : new Map();
   const covered: LoadedIntervals['covered'] = [];
+  const loaded: LoadedIntervals = {intervals, standings, years, covered, kept: []};
+  const offers: Parameters<typeof addKept>[2][] = [];
   for (const r of rows) {
     if (r.kind === 'r') {
       standings.push({userId: r.host_id, priority: Number(r.priority), rrCount: Number(r.rr_count), lastAssignedAt: r.blocked_from ? new Date(r.blocked_from).getTime() : null, share: Number(r.minutes)});
@@ -823,6 +910,10 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
       continue;
     }
     const [from, to] = [new Date(r.blocked_from!).getTime(), new Date(r.blocked_to!).getTime()];
+    if (r.kind === 'h' && r.rr_count) {
+      offers.push({hostId: r.host_id, appointmentId: Number(r.appointment_id), startMs: Number(r.start_min) * 60_000, from, to, minutes: Number(r.minutes), counts: Number(r.rr_count) === KEPT.meeting});
+      continue;
+    }
     if (r.kind === 'x' && r.rr_count) covered.push({hostId: r.host_id, from, to, by: Number(r.rr_count)});
     intervals.get(r.host_id)?.push({
       appointmentId: Number(r.appointment_id),
@@ -833,7 +924,9 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
       ...(r.minutes === null ? {} : {minutes: Number(r.minutes)}),
     });
   }
-  return {intervals, standings, years, covered};
+  // Last: the years they are added to are read by now.
+  for (const k of offers) addKept(loaded, a, k);
+  return loaded;
 }
 
 /** The free slots of `a` in `range` from what `loadIntervals` read: its host's, or the pool's union / intersection. */
@@ -921,7 +1014,7 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     pausedText: a.paused ? a.pausedText : '',
     pausedUntil: pauseDay(a.paused ? a.pausedUntil : null, a.timezone),
     bannerUrl: a.bannerUrl,
-    approval: approvesThenPays(a) ? 'ALWAYS' : isPriced(a) ? 'OFF' : a.approval,
+    approval: approvalOf(a),
     approvalNoticeMin: a.approvalNoticeMin,
     offerTimes: offersAllowed(a),
     holdMin: a.holdMin,
@@ -934,6 +1027,9 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
 
 /** Paid online, and only after its host said yes (approve-pay.ts). */
 export const approvesThenPays = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrices' | 'payWhere' | 'approveThenPay'>) => a.approveThenPay && a.payWhere === 'ONLINE' && isPriced(a);
+
+/** When a booking of it really waits for its host: a paid one only where the client pays after the yes. */
+const approvalOf = (a: Parameters<typeof approvesThenPays>[0] & {approval: ApprovalRule}): ApprovalRule => (approvesThenPays(a) ? 'ALWAYS' : isPriced(a) ? 'OFF' : a.approval);
 
 /** Somebody without an account may book it: the site and the service allow it, and, when it is paid online, paying as a guest too. */
 export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrices' | 'payWhere' | 'requireAccount' | 'members'>, s: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>) =>
@@ -975,6 +1071,8 @@ export function safeHttpsUrl(value: string): string | null {
 export {slugify};
 
 export interface AppointmentInput {
+  /** The `updatedAt` it was read with: refused when somebody saved it since. Left out = not checked. */
+  seen?: string;
   tag?: number | null;
   title?: string;
   slug?: string;
@@ -1402,6 +1500,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     return ok ?? undefined;
   };
 
+  if (partial && typeof v.seen === 'string') input.seen = v.seen;
   if (has('tag')) input.tag = optionalInt('tag', L.tag.min, L.tag.max, `Choose a colour tag from ${L.tag.min} to ${L.tag.max}.`);
   if (need('title')) input.title = text('title', L.title, 1, `A title needs 1 to ${L.title} characters.`);
   if (has('slug') && v.slug !== '' && v.slug !== null) {
@@ -1499,7 +1598,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     // A limit of several says several are allowed.
     else if (input.maxUpcoming) input.allowRepeat = true;
   }
-  if (has('seriesMax')) input.seriesMax = v.seriesMax === 0 ? 0 : int('seriesMax', SERIES_LIMITS.min, SERIES_LIMITS.max, `Clients may book ${SERIES_LIMITS.min} to ${SERIES_LIMITS.max} visits at once.`, 0);
+  if (has('seriesMax')) input.seriesMax = v.seriesMax === 0 ? 0 : int('seriesMax', SERIES_LIMITS.min, SERIES_LIMITS.max, `Clients may book ${SERIES_LIMITS.min} to ${SERIES_LIMITS.max} appointments at once.`, 0);
   if (has('combos')) {
     input.combos = parseComboIds(v.combos);
     if (!input.combos) fields.combos = `Choose at most ${COMBOS_MAX} services.`;
@@ -1877,6 +1976,8 @@ const summarySelect = {
   waitMin: true,
   membersOnly: true,
   approval: true,
+  approveThenPay: true,
+  payWhere: true,
   // The payment plans, in the same query (a join).
   ...priceSelect,
 } satisfies Prisma.AppointmentSelect;
@@ -1907,6 +2008,8 @@ type SummaryRow = {
   waitMin: number;
   membersOnly: boolean;
   approval: string;
+  approveThenPay: boolean;
+  payWhere: string;
   prices: {priceKey: string}[];
   lengthPrices: {durationMin: number; priceKey: string}[];
 };
@@ -1931,7 +2034,13 @@ const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSumm
   pausedUntil: pauseDay(isPaused(row) ? row.pausedUntil : null, row.schedule?.timezone ?? row.timezone),
   waitMin: row.waitMin,
   membersOnly: row.membersOnly,
-  approval: row.approval as ApprovalRule,
+  approval: approvalOf({
+    approval: row.approval as ApprovalRule,
+    approveThenPay: row.approveThenPay,
+    payWhere: row.payWhere as PayWhere,
+    priceKeys: row.prices.map(p => p.priceKey),
+    lengthPrices: lengthPricesOf(row),
+  }),
   priceKeys: row.prices.map(p => p.priceKey),
   lengthPrices: lengthPricesOf(row),
 });
@@ -2132,6 +2241,7 @@ export function startingReminders(input: Pick<AppointmentInput, 'reminderMin' | 
 /** The scalar columns of an input (children go through `childData`; the reminder is automations; the day a pause ends through `pauseEnd`; durations through `durationPlan`; the banner through `bannerFor`). */
 export function scalarData(input: AppointmentInput) {
   const {
+    seen: _seen,
     weeklyHours: _w,
     dateOverrides: _d,
     extraHours: _e,
@@ -2215,15 +2325,15 @@ export async function scheduleOf(db: PrismaClient, hostId: number | null, schedu
 
 /**
  * A pool's people: anyone but me needs `site:appointment:manage` (all), as a host does, or to be in a team I am an admin
- * of (`reach.ts`; who is in the pool already, `kept`, stays); each must be an active user. `forbidden`, a field message,
+ * of (`reach.ts`; who is in the pool already, `kept`, stays); each must be able to host. `forbidden`, a field message,
  * or null. One indexed read (none for a pool of me only).
  */
 async function poolPeople(db: PrismaClient, hosts: readonly {userId: number}[], reach: Reach, kept: readonly {userId: number}[] = []): Promise<'forbidden' | string | null> {
   const others = hosts.map(h => h.userId).filter(id => id !== reach.me);
   if (!others.length) return null;
   if (!others.every(id => reachesHost(reach, id) || (reach.groups.length > 0 && kept.some(k => k.userId === id)))) return 'forbidden';
-  const found = await db.user.findMany({where: {id: {in: others}, status: 'active'}, select: {id: true}, take: others.length});
-  return found.length === others.length ? null : 'Choose active people as hosts.';
+  const found = await bookableHosts(db, others);
+  return found.length === others.length ? null : `Choose people who can host. ${CANT_HOST}`;
 }
 
 /**
@@ -2240,33 +2350,41 @@ const poolIds = (row: {hostId: number | null; pool: {userId: number}[]}) => [row
 
 /** What an edit compares with: read again under the appointment's row lock (and, before it, for the checks). */
 const editSelect = {
-  id: true,
-  slug: true,
-  title: true,
-  hostId: true,
-  assignment: true,
-  paused: true,
-  pausedUntil: true,
-  rrMode: true,
+  ...adminSelect,
   pool: {select: {userId: true, priority: true, share: true, fixed: true, ...hostPlaceSelect, active: true}, take: L.poolHosts},
-  weeklyHours: adminSelect.weeklyHours,
-  dateOverrides: adminSelect.dateOverrides,
-  extraHours: adminSelect.extraHours,
   questions: {
     select: {...questionSelect, position: true},
     orderBy: [{position: 'asc' as const}, {id: 'asc' as const}],
     take: L.questions,
   },
-  prices: adminSelect.prices,
-  lengthPrices: adminSelect.lengthPrices,
-  combos: comboSelect,
-  locations: locationsSelect,
   bannerFileId: true,
-  groupId: true,
-  bookingWindowDays: true,
-  windowWeekdays: true,
-  texts: true,
 } satisfies Prisma.AppointmentSelect;
+
+/** What an edit changed, in the Activity screen's words, and the columns and lists each stands for; the rest: "other settings". */
+const EDIT_PARTS: Record<string, readonly string[]> = {
+  name: ['title', 'slug'],
+  texts: ['description', 'texts', 'policyText', 'pausedText', 'calendarTitle', 'calendarText'],
+  price: ['prices', 'lengthPrices', 'payWhere', 'memberPlans', 'membersOnly', 'memberFree', 'memberVisits'],
+  length: ['durationMin', 'durationOptions'],
+  hours: ['weeklyHours', 'dateOverrides', 'extraHours', 'scheduleId', 'timezone', 'startTimes', 'slotStepMin', 'bookingFrom', 'bookingUntil', 'bookingWindowDays', 'windowWeekdays', 'minNoticeMin', 'bufferBeforeMin', 'bufferAfterMin'],
+  limits: ['capacity', 'maxUpcoming', ...Object.keys(limitSelect)],
+  place: ['locations', 'hideAddress'],
+  recording: ['recordMeeting', 'recordingFor'],
+  questions: ['questions', 'matchQuestionId', 'matchText'],
+  approval: ['approval', 'approvalNoticeMin', 'approveThenPay', 'payWithinHours'],
+  'status or who sees it': ['status', 'visibility'],
+  host: ['hostId'],
+  team: ['groupId'],
+  picture: ['bannerFileId'],
+};
+/** Said on lines of their own (hosts, a pause), or not a setting. */
+const NOT_PARTS = new Set(['id', 'updatedAt', 'createdAt', 'paused', 'pausedUntil', 'pool', 'assignment', 'rrMode', 'banner', 'group', 'schedule', 'isTemplate', 'templateId', 'template', 'locationKind', 'locationText', 'meetingUrl']);
+function editedParts(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  const said = (value: unknown) => JSON.stringify(value, (key, v: unknown) => (key === 'position' ? undefined : v));
+  const changed = Object.keys(before).filter(key => !NOT_PARTS.has(key) && said(before[key]) !== said(after[key]));
+  const parts = Object.keys(EDIT_PARTS).filter(part => changed.some(key => EDIT_PARTS[part]!.includes(key)));
+  return changed.some(key => !Object.values(EDIT_PARTS).some(keys => keys.includes(key))) ? [...parts, 'other settings'] : parts;
+}
 
 /** A host of a pool as stored. */
 type PoolRow = NonNullable<AppointmentInput['hosts']>[number];
@@ -2284,7 +2402,7 @@ const TOO_MANY_WEEKDAYS = `People can book 1 to ${L.windowWeekdays} weekdays ahe
 
 /** Why an edit's transaction was given up (rolled back): the appointment is gone, or the new host is busy. */
 class EditRefused extends Error {
-  constructor(readonly reason: 'gone' | 'host_busy' | 'managed' | 'texts' | 'weekdays') {
+  constructor(readonly reason: 'gone' | 'changed' | 'host_busy' | 'managed' | 'texts' | 'weekdays') {
     super(reason);
   }
 }
@@ -2488,9 +2606,14 @@ export const appointmentRoutes = new Hono()
       take: PAGE_SIZE + 1,
     });
     const page = rows.slice(0, PAGE_SIZE);
-    const hosts = await hostNames(c.var.db, page.map(r => r.hostId));
+    const live = page.filter(r => r.status === 'LIVE').map(r => r.id);
+    const [hosts, hostless] = await Promise.all([
+      hostNames(c.var.db, page.map(r => r.hostId)),
+      live.length ? c.var.db.$queryRaw<{id: number}[]>`SELECT a."id" FROM "appointments" a WHERE a."id" = ANY(${live}::int[]) AND NOT ${HAS_HOST}` : [],
+    ]);
+    const noHost = new Set(hostless.map(r => r.id));
     const answer: AppointmentsPage = {
-      items: page.map(r => toSummary(r, hosts)),
+      items: page.map(r => ({...toSummary(r, hosts), noHost: noHost.has(r.id)})),
       nextBefore: rows.length > PAGE_SIZE ? page.at(-1)!.id : null,
     };
     return c.json(answer);
@@ -2510,12 +2633,17 @@ export const appointmentRoutes = new Hono()
     return c.json({items});
   })
 
-  // How many live services of theirs clients can't book now: the overview's line. Counted to 100.
+  // How many live services of theirs clients can't book now: paused, or with nobody who can host. The overview's lines, each counted to 100.
   .get('/manage/paused', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const reach = await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
-    const services = await c.var.db.appointment.count({where: {AND: [servicesOfWho(reach), pausedNow()], status: 'LIVE', isTemplate: false, oneOff: false}, take: 100});
+    const [services, [none]] = await Promise.all([
+      c.var.db.appointment.count({where: {AND: [servicesOfWho(reach), pausedNow()], status: 'LIVE', isTemplate: false, oneOff: false}, take: 100}),
+      c.var.db.$queryRaw<{n: number}[]>`
+        SELECT count(*)::int AS n FROM (
+          SELECT 1 FROM "appointments" a WHERE a."status" = 'LIVE' AND NOT a."is_template" AND NOT a."one_off" AND ${serviceSql(reach)} AND NOT ${HAS_HOST} LIMIT 100) x`,
+    ]);
     c.header('Cache-Control', 'private, no-store');
-    return c.json({services});
+    return c.json({services, noHost: none?.n ?? 0});
   })
 
   .get('/manage/:id', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
@@ -2557,7 +2685,7 @@ export const appointmentRoutes = new Hono()
     if (wordy) return c.json(invalid(wordy), 422);
     const [combos, host, prices, scheduleOk, people, banner, group, members] = await Promise.all([
       comboProblem(db, input.combos, hostId, 0),
-      hostId === null || hostId === me ? Promise.resolve({id: me}) : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
+      hostId === null || hostId === me ? Promise.resolve({id: me}) : bookableHosts(db, [hostId]).then(found => found[0]),
       checkPrices(db, c.req.url, input),
       scheduleOf(db, hostId, input.scheduleId),
       input.assignment !== 'SINGLE' ? poolPeople(db, input.hosts ?? [], reach) : null,
@@ -2571,7 +2699,7 @@ export const appointmentRoutes = new Hono()
     if (combos) return c.json(invalid({combos}), 422);
     if (people === 'forbidden') return forbidden(c);
     if (people) return c.json(invalid({hosts: people}), 422);
-    if (!host) return c.json(invalid({hostId: 'Choose an active user as the host.'}), 422);
+    if (!host) return c.json(invalid({hostId: `Choose somebody who can host. ${CANT_HOST}`}), 422);
     if (!scheduleOk) return c.json(invalid({scheduleId: NOT_HOSTS_SCHEDULE}), 422);
     if (prices?.unavailable) return c.json(problem('payments_unavailable', prices.unavailable), 503);
     if (prices?.fields) return c.json(invalid(prices.fields), 422);
@@ -2688,7 +2816,7 @@ export const appointmentRoutes = new Hono()
       comboProblem(db, input.combos, input.hostId ?? found.hostId, found.id),
       input.hostId === undefined || input.hostId === found.hostId || input.hostId === me
         ? Promise.resolve({id: 0})
-        : db.user.findFirst({where: {id: input.hostId, status: 'active'}, select: {id: true}}),
+        : bookableHosts(db, input.hostId ? [input.hostId] : []).then(found => found[0]),
       checkPrices(db, c.req.url, {
         priceKeys: newPrices ? input.priceKeys : undefined,
         lengthPrices: input.lengthPrices?.filter(p => !found.lengthPrices.some(s => s.durationMin === p.minutes && s.priceKey === p.priceKey)),
@@ -2706,7 +2834,7 @@ export const appointmentRoutes = new Hono()
     if (combos) return c.json(invalid({combos}), 422);
     if (people === 'forbidden') return forbidden(c);
     if (people) return c.json(invalid({hosts: people}), 422);
-    if (!host) return c.json(invalid({hostId: 'Choose an active user as the host.'}), 422);
+    if (!host) return c.json(invalid({hostId: `Choose somebody who can host. ${CANT_HOST}`}), 422);
     if (!scheduleOk) return c.json(invalid({scheduleId: NOT_HOSTS_SCHEDULE}), 422);
     if (prices?.unavailable) return c.json(problem('payments_unavailable', prices.unavailable), 503);
     if (prices?.fields) return c.json(invalid(prices.fields), 422);
@@ -2721,9 +2849,10 @@ export const appointmentRoutes = new Hono()
         // The row lock first: a second edit of this appointment waits here, then compares its lists with
         // what the first one wrote, so two edits at once never write the same child rows twice. NO KEY
         // UPDATE: a booking's foreign-key check on this row (KEY SHARE) is not held up by it.
-        const locked = await tx.$queryRaw<{id: number}[]>`SELECT "id" FROM "appointments" WHERE "id" = ${found.id} FOR NO KEY UPDATE`;
+        const locked = await tx.$queryRaw<{updated_at: Date}[]>`SELECT "updated_at" FROM "appointments" WHERE "id" = ${found.id} FOR NO KEY UPDATE`;
         const fresh = locked.length ? await tx.appointment.findFirst({where: owned, select: editSelect}) : null;
         if (!fresh) throw new EditRefused('gone');
+        if (input.seen !== undefined && input.seen !== new Date(locked[0]!.updated_at).toISOString()) throw new EditRefused('changed');
         // A part locked, or a copy let go, while this was being saved.
         const link = found.isTemplate || found.templateId ? await managedNow(tx, fresh.id) : null;
         if (link && Object.keys(managedProblems(link, {...input}, fresh)).length) throw new EditRefused('managed');
@@ -2813,6 +2942,7 @@ export const appointmentRoutes = new Hono()
       });
     } catch (error) {
       if (error instanceof EditRefused && error.reason === 'managed') return c.json(problem('changed', 'Your admin just changed what is the same for everybody. Reload the page and try again.'), 409);
+      if (error instanceof EditRefused && error.reason === 'changed') return c.json(problem('changed', 'Somebody changed this appointment since you opened it. Load the newest, then make your change again.'), 409);
       if (error instanceof EditRefused && error.reason === 'weekdays') return c.json(invalid({bookingWindowDays: TOO_MANY_WEEKDAYS}), 422);
       if (error instanceof EditRefused && error.reason === 'texts') return c.json(invalid({texts: TOO_MUCH}), 422);
       if (error instanceof EditRefused && error.reason === 'gone') return c.json(problem('not_found', 'No such appointment.'), 404);
@@ -2827,6 +2957,10 @@ export const appointmentRoutes = new Hono()
     if (saved.moving) background(c, kickEffects(c.req.url));
     // The picture it had is on no page any more.
     if (before.bannerFileId && before.bannerFileId !== row.banner?.fileId) background(c, dropBanners(db, c.req.url, [before.bannerFileId]));
+    // The form sends its hosts with every save: only other ones, or another way to share the bookings, are a change.
+    const poolKey = (h: PoolRow) => [h.userId, h.active, h.fixed, h.priority, h.share, h.placeLink, h.placePhone, h.placeAddress];
+    const hostsChanged = assignment !== before.assignment || (assignment !== 'SINGLE' && (rrMode !== before.rrMode || !sameRows<PoolRow, PoolRow>(before.pool, row.pool, poolKey)));
+    const parts = editedParts(before, {...row, bannerFileId: row.banner?.fileId ?? null});
     // The cache, the audit lines and the host names side by side: one round trip after the write.
     const [hosts] = await Promise.all([
       hostNames(db, poolIds(row)),
@@ -2836,7 +2970,9 @@ export const appointmentRoutes = new Hono()
       found.isTemplate ? audit(db, {actorUserId: me, action: 'template_changed', target: ['appointment', row.id], meta: {copies: saved.copies.length}}) : null,
       cache.del(SITEMAP_KEY),
       isPaused(row) !== isPaused(before) ? audit(db, {actorUserId: me, action: isPaused(row) ? 'appointment_paused' : 'appointment_resumed', target: ['appointment', row.id]}) : null,
-      input.hosts || assignment !== before.assignment || rrMode !== before.rrMode
+      // A template's edit has its own line.
+      parts.length && !found.isTemplate ? audit(db, {actorUserId: me, action: 'appointment_changed', target: ['appointment', row.id], meta: {parts}}) : null,
+      hostsChanged
         ? audit(db, {
             actorUserId: me,
             action: 'appointment_pool_changed',
@@ -2948,7 +3084,7 @@ export const appointmentRoutes = new Hono()
         db.$queryRaw<{slug: string; updated_at: Date}[]>`
           SELECT hp."slug", GREATEST(hp."updated_at", max(a."updated_at")) AS "updated_at"
           FROM "host_profiles" hp
-          JOIN "users" u ON u."id" = hp."user_id" AND u."status" = 'active'
+          JOIN "users" u ON u."id" = hp."user_id" AND u."status" = 'active' AND ${CAN_HOST}
           JOIN "appointments" a ON a."status" = 'LIVE' AND a."visibility" = 'PUBLIC'
             AND (a."host_id" = hp."user_id" OR EXISTS (
               SELECT 1 FROM "appointment_hosts" ah WHERE ah."appointment_id" = a."id" AND ah."user_id" = hp."user_id" AND ah."active"))

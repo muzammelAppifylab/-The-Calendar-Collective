@@ -63,8 +63,8 @@ export interface CampaignItem {
 export const MOMENTS = ['after_last', 'after_first', 'date_field'] as const;
 export type Moment = (typeof MOMENTS)[number];
 export const MOMENT_LABELS: Record<Moment, string> = {
-  after_last: 'Days after their last visit',
-  after_first: 'Days after their first visit',
+  after_last: 'Days after their last appointment',
+  after_first: 'Days after their first appointment',
   date_field: 'Every year on a date you keep',
 };
 
@@ -74,9 +74,9 @@ export function readyNews(moment: Moment, site: string): {subject: string; body:
   const book = `Choose a time that suits you: ${site}`;
   switch (moment) {
     case 'after_last':
-      return text('We would love to see you again', 'It has been a while since your last visit. We would love to see you again.', book);
+      return text('We would love to see you again', 'It has been a while since your last appointment. We would love to see you again.', book);
     case 'after_first':
-      return text('Thank you for your first visit', 'Thank you for coming to us for the first time. We hope you liked it.', book);
+      return text('Thank you for your first appointment', 'Thank you for coming to us for the first time. We hope you liked it.', book);
     default:
       return text('Happy birthday', 'Happy birthday from all of us! We wish you a lovely day.');
   }
@@ -96,10 +96,10 @@ export interface AutoMessage {
   sent: number;
 }
 
-/** `30 days after their last visit` */
+/** `30 days after their last appointment` */
 export function describeMoment(m: Pick<AutoMessage, 'moment' | 'days' | 'field'>): string {
   if (m.moment === 'date_field') return `Every year on “${m.field ?? 'a date'}”`;
-  return `${m.days} ${m.days === 1 ? 'day' : 'days'} after their ${m.moment === 'after_first' ? 'first' : 'last'} visit`;
+  return `${m.days} ${m.days === 1 ? 'day' : 'days'} after their ${m.moment === 'after_first' ? 'first' : 'last'} appointment`;
 }
 
 /** The news emails' screen in one read. */

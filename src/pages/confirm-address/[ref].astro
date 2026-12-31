@@ -8,6 +8,7 @@ import '../../styles/booking.css';
 import '../../styles/book-page.css';
 
 import Base from '../../layouts/Base.astro';
+import {SITE} from '../../content/site';
 import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import {backend, read} from '../../server/backend';
@@ -48,7 +49,7 @@ const title = !state ? (missing ? t('address.broken') : t('page.unavailable')) :
           <p class="lede">{t('address.stop')}</p>
         ) : (
           <div data-address data-ref={ref}>
-            <p class="lede">{t('address.text')}</p>
+            <p class="lede">{t('address.text', {site: site?.name ?? SITE.name})}</p>
             <p>
               <button class="button button-lg" type="button" data-address-yes>
                 {t('address.yes')}

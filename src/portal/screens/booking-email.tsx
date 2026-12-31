@@ -25,9 +25,10 @@ export function CorrectEmail({booking: b, onClose}: {booking: BookingAdminRow; o
     },
     onError: failure => setError(failure instanceof ApiError ? failure.fields.email : undefined),
   });
+  const wrong = (value: string) => (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim()) ? undefined : 'Enter an email address like name@example.com.');
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) return setError('Enter an email address like name@example.com.');
+    if (wrong(email)) return setError(wrong(email));
     setError(undefined);
     save.mutate();
   };
@@ -65,6 +66,7 @@ export function CorrectEmail({booking: b, onClose}: {booking: BookingAdminRow; o
               setEmail(event.target.value);
               if (error) setError(undefined);
             }}
+            onBlur={() => email.trim() && wrong(email) && setError(wrong(email))}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? 'correct-email-error' : 'correct-email-hint'}
           />

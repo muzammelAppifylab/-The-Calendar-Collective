@@ -149,7 +149,7 @@ async function sendTicket(db: PrismaClient, s: Due, key: string): Promise<void> 
           {label: t('outcome.google'), url: googleCalendarUrl({title: e.title, startAt: e.startsAt, endAt: e.endsAt, timezone: e.timezone, location: e.placeKind === 'ADDRESS' ? e.placeValue : null})},
         ]
       : [],
-    ...(path ? {path} : {}),
+    ...(path ? {path, button: t('mail.ticket.page')} : {}),
     template: {ref: 'event-ticket', variables: {name: s.name, title: e.title, when: whenOf(e, t), where: whereOf(e, t), ticket: t('mail.ticket.count', {kind: s.kind.name, count: s.quantity}), code: codeText(s.code)}},
   });
 }

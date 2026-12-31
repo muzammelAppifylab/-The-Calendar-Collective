@@ -2,7 +2,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
 import {app} from '../../src/server/app';
-import {type Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {type Browser, configureEnv, DATABASE_URL, db, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** The services list's filters (host, length, place) against a real Postgres: alone, together, page by page, and never past the viewer's own scope. */
 
@@ -33,6 +33,7 @@ describe.skipIf(!DATABASE_URL)('the services list filters (integration, real Pos
     id = {admin: await userId('admin@example.test'), sara: await userId('sara@example.test'), bob: await userId('bob@example.test')};
     expect((await owner.request('PUT', `/site-api/admin/users/${id.admin}/roles`, {roles: ['member', 'admin']})).status).toBe(200);
     for (const name of ['sara', 'bob']) await giveRole(`${name}@example.test`);
+    await letHost(id.sara, id.bob);
   }, 60_000);
 
   const make = async (title: string, over: Record<string, unknown> = {}) => {

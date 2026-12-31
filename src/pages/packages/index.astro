@@ -155,7 +155,7 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                   <div class="host-link">
                     <span class="host-item-head">
                       <span class="host-item-title">{p.name}</span>
-                      <span class="type-chip">{p.state === 'open' ? t('packs.left', {left: p.left, visits: p.visits}) : CLOSED[p.state]}</span>
+                      <span class="type-chip">{p.state !== 'open' ? CLOSED[p.state] : p.left > p.visits ? t('packs.leftMore', {count: p.left}) : t('packs.left', {left: p.left, visits: p.visits})}</span>
                     </span>
                     <span class="host-item-desc">{about(p)}</span>
                     {p.monthly && p.state !== 'ended' && (
@@ -187,7 +187,7 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                     <span class="host-item-facts">
                       <span>{slotsText(p.visits, Boolean(p.renews), t)}</span>
                       {p.renews && <span>{t('packs.noCarry')}</span>}
-                      {p.trialDays > 0 && <span>{t('members.trial', {length: t('span.days', {count: p.trialDays})})}</span>}
+                      {p.trialDays > 0 && !held.some(m => m.priceKey === p.priceKey) && <span>{t('members.trial', {length: t('span.days', {count: p.trialDays})})}</span>}
                     </span>
                     {p.description && <div class="host-item-desc rich-text"><FormattedText blocks={parseRich(p.description)} /></div>}
                     <p class="host-item-desc">
@@ -211,7 +211,7 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                     ) : signedIn && shut(p) ? null : signedIn && p.renews ? (
                       <BuyButton price={p.priceKey} label={t('packs.subscribe')} pendingLabel={t('book.opening')} successPath="/packages/" cancelPath="/packages/" />
                     ) : signedIn ? (
-                      <PayForm action={`/site-api/packages/${p.id}/checkout`} status="/site-api/packages/payment/status" back="/packages/" label={t('packs.buy', {amount: money(p.price)})} t={t} />
+                      <PayForm action={`/site-api/packages/${p.id}/checkout`} status="/site-api/packages/payment/status" back="/packages/" label={t('packs.buy', {amount: money(p.price)})} plain t={t} />
                     ) : (
                       <a class="button" href={loginHref}>
                         {t('packs.signIn')}

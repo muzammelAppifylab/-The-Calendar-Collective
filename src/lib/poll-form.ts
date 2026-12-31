@@ -1,3 +1,4 @@
+import {afterPress} from './after-press';
 import {siteFetch} from '../platform/browser';
 import {postJson} from './form';
 import {languageHeader, t as say} from './i18n/page';
@@ -229,9 +230,11 @@ export function bindPoll(root: HTMLElement): void {
   });
   for (const [field, check] of checks.slice(1)) {
     // Said when the field is left with something wrong in it, then gone as soon as it is right.
-    field.addEventListener('blur', () => {
-      if ((field as HTMLInputElement).value.trim()) wrong(field, check());
-    });
+    field.addEventListener('blur', () =>
+      afterPress(() => {
+        if ((field as HTMLInputElement).value.trim()) wrong(field, check());
+      })
+    );
     field.addEventListener('input', () => {
       if (document.getElementById(`${field.id}-error`)) wrong(field, check());
     });

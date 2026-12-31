@@ -19,6 +19,7 @@ import {themeAttr} from '../../lib/booking-page';
 import {formatMoney} from '../../lib/format';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import type {BookingSettings} from '../../lib/booking';
+import {type Bought, monthsText, slotsText} from '../../lib/sales';
 import {heldTime, paidWhen, type PaidBooking} from '../../lib/paid-booking';
 import {allowEmbeddedCheckout, type EmbeddedCheckout as Embedded, type PaymentGateway} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
@@ -40,6 +41,10 @@ type Answer = {
   };
   /** The buyer's own booking this pays for, when it pays for one. */
   booking: PaidBooking | null;
+  /** What else it pays for: a package, a membership, a ticket. */
+  bought?: Bought;
+  /** Its booking is confirmed without it: nothing is to pay any more. */
+  settled?: true;
 };
 
 const q = Astro.url.searchParams;
@@ -64,11 +69,16 @@ const checkout = found?.checkout ?? null;
 if (checkout?.status === 'paid') return Astro.redirect(`/thanks/?checkout=${encodeURIComponent(checkout.id)}`, 303);
 // What it pays for: the service, the time, and until when that time is kept.
 const booking = found?.booking ?? null;
+const bought = booking ? null : (found?.bought ?? null);
+const renews = bought?.renews ?? null;
+/** "$99.00 a month", as the page it was chosen on says it. */
+const renewing = renews && checkout ? {amount: formatMoney(renews.amountCents, checkout.currency, tag), months: renews.every === 'year' ? renews.count * 12 : renews.count} : null;
 const when = booking ? paidWhen(booking, t) : null;
-// Let go (they booked another time, or it ran out): paying for it would only be a refund. Never offered.
-const letGo = booking?.status === 'CANCELLED';
+// Let go (they booked another time, or it ran out, also when the clean-up hasn't seen it yet): paying for it would only be a refund. Never offered.
+const letGo = booking?.status === 'CANCELLED' || (booking?.heldUntil ? new Date(booking.heldUntil).getTime() <= Date.now() : false);
 const heldUntil = booking?.heldUntil && new Date(booking.heldUntil).getTime() > Date.now() ? heldTime(new Date(booking.heldUntil), booking.timezone, t) : null;
-const embedded = checkout?.status === 'open' && !letGo ? checkout.embedded : null;
+const settled = Boolean(found?.settled);
+const embedded = checkout?.status === 'open' && !letGo && !settled ? checkout.embedded : null;
 // The provider's hosts on THIS page only: its form (element) or its popup's script. A payment
 // window is another window, so it needs nothing here.
 if (embedded && embedded.kind !== 'window') allowEmbeddedCheckout(Astro.csp, embedded.gateway);
@@ -91,7 +101,7 @@ const choosing = !!ask && !ask.gateway && gateways.length > 1;
 const island = !!ask && !ask.trialUsed && !ask.gateway;
 // The island may open any of these ways to pay: their hosts on THIS page only.
 if (island) for (const g of gateways) allowEmbeddedCheckout(Astro.csp, g.slug);
-if (!embedded && !ask) Astro.response.status = error ? 422 : down ? 503 : 404;
+if (!embedded && !ask && !settled) Astro.response.status = error ? 422 : down ? 503 : 404;
 if (down) Astro.response.headers.set('Retry-After', '60');
 
 const MESSAGES: Record<string, string> = {
@@ -102,6 +112,9 @@ const MESSAGES: Record<string, string> = {
 };
 const message = error ? (MESSAGES[error.toLowerCase()] ?? t('checkout.goBackAgain')) : null;
 const total = checkout ? formatMoney(checkout.amountCents, checkout.currency, tag) : '';
+/** "$29.00 a month": what is charged each time; after the free days, when this checkout has them. */
+const each = renewing && renews && (renews.count > 1 ? t('members.every', {amount: renewing.amount, length: monthsText(renewing.months, t)}) : t(renews.every === 'year' ? 'members.year' : 'members.month', {amount: renewing.amount}));
+const trial = renews?.trialDays ? t('span.days', {count: renews.trialDays}) : null;
 const [beforeTitle, afterTitle] = cut(t('checkout.with', {title: SLOT, host: booking?.host ?? ''}));
 const [beforeLink, afterLink] = cut(t('checkout.held', {time: heldUntil ?? '', link: SLOT}));
 const letGoText = cut(t('checkout.letGoText', {title: SLOT, when: SLOT, zone: when?.zone ?? ''}));
@@ -132,6 +145,7 @@ const words =
         notLoaded: t('sale.notLoaded'),
         notOpened: t('checkout.failed'),
         already: t('checkout.already'),
+        noNeed: t('checkout.noNeed'),
         trialUsed: t('checkout.trialUsed'),
       };
 ---
@@ -149,15 +163,23 @@ const words =
               <time datetime={booking.startsAt}>{when.date} · {when.time}</time> ({when.zone})
             </p>
           )}
-          <p class="lede">{t('checkout.total', {amount: total})}</p>
+          {bought && (
+            <p class="lede">
+              <strong>{bought.title}</strong>
+              {each && <><br />{trial ? t('checkout.freeFirst', {length: trial, amount: each}) : each}</>}
+              {bought.slots && <><br />{slotsText(bought.slots, Boolean(renews), t)}</>}
+            </p>
+          )}
+          <p class="lede">{trial ? t('checkout.today', {amount: formatMoney(0, checkout.currency, tag)}) : t('checkout.total', {amount: total})}</p>
           {booking && heldUntil && (
-            <p class="notice">{beforeLink}{booking.backPath ? <a href={booking.backPath} data-astro-reload>{t('outcome.toRequest')}</a> : <a href={`/book/${booking.appointment.slug}/`}>{t('outcome.another')}</a>}{afterLink}</p>
+            <p class="notice">{beforeLink}{booking.backPath ? <a href={booking.backPath} data-astro-reload>{t('outcome.toRequest')}</a> : <a href={`/book/${booking.appointment.slug}/`} data-let-go={viewer.state === 'user' ? booking.id : undefined}>{t('outcome.another')}</a>}{afterLink}</p>
           )}
           <EmbeddedCheckout
             client:only="react"
             price={checkout.price}
             result={{id: checkout.id, mode: checkout.mode, embedded}}
-            payLabel={t('sale.pay', {amount: total})}
+            booking={Boolean(booking)}
+            payLabel={trial ? t('checkout.startTrial') : t('sale.pay', {amount: total})}
             words={words}
             lang={language.plain ? undefined : language.lang}
           />
@@ -186,6 +208,14 @@ const words =
           )}
           <p>
             <a href={ask.cancelPath.startsWith('/') && !ask.cancelPath.startsWith('//') ? ask.cancelPath : '/'}>{t('checkout.goBack')}</a>
+          </p>
+        </>
+      ) : settled ? (
+        <>
+          <h1>{t('outcome.booked')}</h1>
+          <p class="lede">{t('checkout.noNeed')}</p>
+          <p>
+            <a class="button" href={viewer.state === 'user' ? '/dashboard/my-bookings' : '/'}>{t(viewer.state === 'user' ? 'checkout.bookings' : 'page.backHome')}</a>
           </p>
         </>
       ) : letGo && booking && when ? (
@@ -221,9 +251,26 @@ const words =
 
 <script>
   import {bindBuyButtons} from '../../lib/buy-button';
+  import {siteFetch} from '../../platform/browser';
 
   // The "ask first" form starts its checkout like a Buy button (pending state, errors in place).
   document.addEventListener('astro:page-load', bindBuyButtons);
+
+  // Another time instead: this one is let go first, or it would show as taken, to them too.
+  document.addEventListener('astro:page-load', () => {
+    const another = document.querySelector<HTMLAnchorElement>('a[data-let-go]');
+    another?.addEventListener('click', async event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (another.getAttribute('aria-busy') === 'true') return;
+      another.setAttribute('aria-busy', 'true');
+      // No answer: its hold runs out by itself.
+      const res = await siteFetch(`/site-api/bookings/mine/${another.dataset.letGo}/cancel`, {method: 'POST', headers: {'content-type': 'application/json'}, body: '{"unpaidOnly":true}', signal: AbortSignal.timeout(5000)}).catch(() => null);
+      // Paid or confirmed meanwhile, in another tab: this page says so.
+      if (res?.status === 409) window.location.reload();
+      else window.location.assign(another.href);
+    });
+  });
 </script>
 
 <style>

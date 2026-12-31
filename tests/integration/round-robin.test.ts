@@ -3,7 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, emails, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /**
  * Round robin and collective against a real Postgres (docs/CALENDLY-PARITY-DESIGN.md step 2.1): the
@@ -94,6 +94,7 @@ describe.skipIf(!DATABASE_URL)('round robin and collective (integration, real Po
     await giveRole('other@example.test', 'host', own);
     await db.user.createMany({data: [3, 4, 5].map(n => ({email: `p${n}@example.test`, passwordHash: 'x', name: `Pool ${n}`}))});
     pool = [await userId('host@example.test'), await userId('other@example.test'), ...(await Promise.all([3, 4, 5].map(n => userId(`p${n}@example.test`))))];
+    await letHost(...pool);
   });
 
   const makePool = async (over: Record<string, unknown> = {}, hosts: {userId: number; share?: number}[] = pool.map(userId => ({userId}))) => {

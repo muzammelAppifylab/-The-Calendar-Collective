@@ -134,7 +134,7 @@ describe.skipIf(!DATABASE_URL)('automations (integration, real Postgres)', () =>
     expect(toGuest[0]!.text).toBe(['Hi Maria Lopez,', '', 'A reminder of your booking: Intro call.', `When: ${formatWhen(booking.startsAt, 'Europe/London')}`, join].join('\n'));
     const toHost = emails.filter(e => e.to === 'host@example.test' && e.subject === 'Reminder: Intro call with Maria Lopez');
     expect(toHost).toHaveLength(1);
-    expect(toHost[0]!.text).toBe(['Intro call with Maria Lopez', `When: ${formatWhen(booking.startsAt, 'UTC')}`, join, '', `${PLATFORM}/dashboard/bookings?booking=${booking.id}`].join('\n'));
+    expect(toHost[0]!.text).toBe(['Intro call with Maria Lopez', `When: ${formatWhen(booking.startsAt, 'UTC')}`, 'Join: from this booking in your dashboard.', '', `${PLATFORM}/dashboard/bookings?booking=${booking.id}`].join('\n'));
     expect(toHost[0]!.path).toBe('/dashboard/bookings');
     expect((await noticesOf(booking.id)).map(n => n.status)).toEqual(['sent', 'sent']);
 

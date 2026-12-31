@@ -48,6 +48,7 @@ const first = costs[0] ?? {text: t('price.free'), keys: []};
 const paid = !appointment.free;
 /** What they may do to it later by themselves; null = nothing, and nothing is promised. */
 const changes = changeKind(appointment);
+const policy = changes ? t(`policy.${changes}`, {window: changeWindowText(appointment.cancelCutoffMin, t)}) : '';
 const places = appointment.locations ?? [];
 // "The host calls you" is the only place: its number field shows from the start.
 const askPhone = places.length === 1 && places[0]!.kind === 'PHONE_INVITEE';
@@ -94,7 +95,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     <div class="field" data-bk-guest>
       <label for="bk-email">{t('form.emailLabel')} <span class="bk-required">{t('form.required')}</span></label>
       <input id="bk-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength={L.email} placeholder="name@example.com" />
-      <p class="field-hint" id="bk-email-hint">{t('form.emailHint')}</p>
+      <p class="field-hint" id="bk-email-hint" data-early={changes ? t('form.emailHint') : undefined} data-late={changes ? t('form.emailOnly') : undefined}>{t(changes ? 'form.emailHint' : 'form.emailOnly')}</p>
     </div>
     <p class="bk-identity" data-bk-user hidden>
       <Icon name="user" size={18} />
@@ -283,6 +284,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         </fieldset>
       )
     }
+    {paid && loginHref && <p class="field-hint" data-packages-used hidden />}
     {
       prices.length > 1 && (
         <fieldset class="bk-choices" data-price-choice hidden={first.keys.length < 2}>
@@ -368,7 +370,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     {
       (changes || privacyUrl) && (
         <p class="guest-form-policy">
-          {changes && `${t(`policy.${changes}`, {window: changeWindowText(appointment.cancelCutoffMin, t)})} `}
+          {changes && <><span data-change-policy data-cutoff={appointment.cancelCutoffMin} data-early={policy} data-late={t('policy.late')}>{policy}</span>{' '}</>}
           {privacyUrl && <>{privacy[0]}<a href={privacyUrl} rel="noopener noreferrer" target="_blank">{t('privacy.link')}</a>{privacy[1]}</>}
         </p>
       )

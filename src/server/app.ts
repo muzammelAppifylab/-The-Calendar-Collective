@@ -32,6 +32,7 @@ import {providerCheckoutRoutes} from './routes/provider-checkout';
 import {providerWebhooks} from './routes/provider-webhooks';
 import {analyticsRoutes} from './routes/analytics';
 import {bulkServiceRoutes} from './routes/bulk-services';
+import {hostsWithRole} from './host-people';
 import {appointmentRoutes, clearHostCaches} from './routes/appointments';
 import {duplicateRoutes} from './routes/duplicate';
 import {automationRoutes} from './routes/automations';
@@ -107,7 +108,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /calendars     a host's Google calendar                 routes/calendars.ts
  *   *    /bookings/...  own times, guests, many at once          routes/booking-tools.ts
  *   *    /bookings/...  paid at the location                     routes/booking-money.ts
- *   *    /packages/...          prepaid visits                       routes/packages.ts
+ *   *    /packages/...          prepaid slots                        routes/packages.ts
  *   *    /text-reminders  texts beside the reminder emails     routes/text-reminders.ts
  *   *    /coupons/...   codes that open a cheaper price         routes/coupons.ts
  *   *    /sales/...     what a package can cost, refunds marked  routes/sales.ts
@@ -219,6 +220,20 @@ export const app = new Hono()
     if (c.req.method !== 'PATCH' || !c.res.ok) return;
     const db = getDb();
     if (db && Number.isSafeInteger(id)) await clearHostCaches(db, id);
+  })
+  // Their roles say whether they can host: the same.
+  .use('/admin/users/:id/roles', async (c, next) => {
+    const id = Number(c.req.param('id'));
+    await next();
+    const db = getDb();
+    if (c.req.method === 'PUT' && c.res.ok && db && Number.isSafeInteger(id)) await clearHostCaches(db, id);
+  })
+  // A role allows something else, or is gone: whoever hosts and has it (read before: a deleted role has nobody).
+  .use('/admin/roles/:slug', async (c, next) => {
+    const db = getDb();
+    const hosts = db && ['PATCH', 'DELETE'].includes(c.req.method) ? await hostsWithRole(db, c.req.param('slug')) : [];
+    await next();
+    if (db && c.res.ok) await clearHostCaches(db, ...hosts);
   })
   .route('/admin', adminRoutes)
   .route('/role-access', roleAccessRoutes)

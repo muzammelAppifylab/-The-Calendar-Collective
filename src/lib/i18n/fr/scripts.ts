@@ -35,4 +35,5 @@ export const scripts: Same<typeof source> = {
   'event.choose': 'Choisissez un billet.',
   'event.get': 'Obtenir mon billet',
   'event.pay': 'Passer au paiement',
+  'event.kept': {one: 'Nous vous gardons votre place jusqu’à {time}.', many: 'Nous vous gardons vos places jusqu’à {time}.', other: 'Nous vous gardons vos places jusqu’à {time}.'},
 };

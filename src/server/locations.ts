@@ -87,7 +87,8 @@ export function forInvitee(location: StoredLocation, confirmed: boolean, hideAdd
     case 'IN_PERSON':
       return hideAddress && !confirmed ? {kind: 'IN_PERSON', value: null, later: true} : {kind: 'IN_PERSON', value: location.value, ...(location.value && location.pin ? {pin: location.pin} : {})};
     case 'LINK':
-      return {kind: 'LINK', value: confirmed ? location.value : null};
+    case 'PHONE_HOST':
+      return {kind: location.kind, value: confirmed ? location.value : null};
     case 'PHONE_INVITEE':
       return {kind: 'PHONE_INVITEE', value: location.value ? maskPhone(location.value) : null};
     case 'PLATFORM_MEETING':
@@ -116,6 +117,7 @@ export function whereLine(location: StoredLocation, meeting: {platform: boolean;
     case 'LINK':
       return `Join: ${location.value}`;
     default:
+      if (meeting.platform && forHost && !meeting.join) return 'Join: from this booking in your dashboard.';
       if (meeting.platform) return meeting.join ? `Join: ${meeting.join}` : 'Join: use the Join link in your confirmation email.';
       return say('Join: online. The host will send the joining link before the start.');
   }
@@ -129,11 +131,11 @@ function whereIn(location: StoredLocation, meeting: {platform: boolean; join?: s
     case 'IN_PERSON':
       return location.value ? [t('mail.where', {place: location.value}), ...mapLine(location, t)].join('\n') : t('mail.whereAsk');
     case 'PHONE_HOST':
-      return t('mail.callHost', {number: location.value ?? ''});
+      return location.value ? t('mail.callHost', {number: location.value}) : t('mail.callLater');
     case 'PHONE_INVITEE':
       return location.value ? t('mail.hostCallsOn', {digits: location.value.slice(-4)}) : t('mail.hostCalls');
     case 'LINK':
-      return t('mail.join', {link: location.value ?? ''});
+      return location.value ? t('mail.join', {link: location.value}) : t('mail.joinLater');
     default:
       if (meeting.platform) return `${meeting.join ? t('mail.join', {link: meeting.join}) : t('mail.joinEmail')}${meeting.recorded ? `\n${t('mail.recorded')}` : ''}`;
       return t('mail.joinLater');

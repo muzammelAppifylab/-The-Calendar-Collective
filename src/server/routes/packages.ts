@@ -29,7 +29,7 @@ import {textsOf} from '../../lib/own-texts';
  * A subscription is paid with the site's own checkout (`POST /site-api/checkout`) and cancelled as a membership.
  *
  *   GET  /site-api/packages                      PUBLIC: what is on sale
- *   GET  /site-api/packages/mine                 the viewer's own, and `closed`: those on sale they could book nothing with (members only); `?appointment=<slug>`: the ones that can pay for it
+ *   GET  /site-api/packages/mine                 the viewer's own, and `closed`: those on sale they could book nothing with (members only); `?appointment=<slug>`: the ones that can pay for it, or the one used up
  *   GET  /site-api/packages/payment?checkout=    the viewer's own payment, asked about where the money is
  *   GET  /site-api/packages/payment/status?checkout=   the recorded status only
  *   POST /site-api/packages/:id/checkout         {gateway?}: buys one that is paid once; needs an account
@@ -40,6 +40,7 @@ import {textsOf} from '../../lib/own-texts';
  *   GET  /site-api/packages/admin/:id/bought?before=   who bought it, 20 at a time
  *   GET  /site-api/packages/admin/bought/:id     one of those: its lines and its payment
  *   POST /site-api/packages/admin                makes one;  POST /site-api/packages/admin/:id saves it
+ *   DELETE /site-api/packages/admin/:id          one that was never sold, nor is being paid for
  *   POST /site-api/packages/admin/bought/:id/correct   {visits, reason}: adds or takes slots (of a subscription: of this month)
  * Its payment is marked refunded at `POST /site-api/sales/:id/refunded`.
  */
@@ -49,7 +50,8 @@ const pricesIn = (catalogue: Awaited<ReturnType<typeof packagePrices>>): Map<str
 const moneyOf = (p: PackagePrice): Money => ({amountMinor: p.amountCents, currency: p.currency});
 
 /** Bought, or perhaps being paid for right now: what the package holds stays as the buyer saw it. */
-const inUse = () => ({OR: [{status: {in: ['PAID', 'REFUNDED']}}, {createdAt: {gt: new Date(Date.now() - 2 * 86_400_000)}}]});
+const payingSince = () => new Date(Date.now() - 2 * 86_400_000);
+const inUse = () => ({OR: [{status: {in: ['PAID', 'REFUNDED']}}, {createdAt: {gt: payingSince()}}]});
 
 const canSee = createMiddleware<{Variables: {viewer: Viewer}}>(async (c, next) => {
   if ((await can(c, PERMISSIONS.PAYMENTS_VIEW)) || (await can(c, PERMISSIONS.PAYMENTS_MANAGE))) return next();
@@ -78,6 +80,19 @@ function mineOf(p: MineRow, subscriptions: Map<number, Subscription>): MyPackage
 
 /** SQL: bought once, or the newest month of its subscription. */
 const NEWEST = Prisma.sql`NOT EXISTS (SELECT 1 FROM "client_packages" n WHERE n."membership_id" = c."membership_id" AND n."package_id" = c."package_id" AND n."expires_at" > c."expires_at")`;
+
+/** With no slot left for this service: the package they used up, and when its new ones come (null = none do). Null = they have none that covers it. */
+async function usedUp(db: PrismaClient, userId: number, slug: string): Promise<{name: string; nextAt: string | null} | null> {
+  const [found] = await db.$queryRaw<{id: number}[]>`
+    SELECT c."id" FROM "client_packages" c
+    WHERE c."user_id" = ${userId} AND c."refunded_at" IS NULL AND c."visits_left" < 1 AND (c."expires_at" IS NULL OR c."expires_at" > now())
+      AND (SELECT a."id" FROM "appointments" a WHERE a."slug" = ${slug}) = ANY (c."appointment_ids")
+    ORDER BY c."expires_at" DESC NULLS LAST, c."id" DESC LIMIT 1`;
+  const row = found && (await db.clientPackage.findUnique({where: {id: found.id}, select: minePackage}));
+  if (!row) return null;
+  const mine = mineOf(row, await subscriptionsOf(db, [row]));
+  return mine.state === 'used' ? {name: mine.name, nextAt: mine.nextAt} : null;
+}
 
 /** The viewer's own payment for a package; never says whether somebody else's exists. */
 const ownSale = (db: PrismaClient, userId: number, checkoutId: string | null) =>
@@ -200,7 +215,10 @@ export const packageRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const who = memberFrom(c.var.viewer)!;
     const slug = c.req.query('appointment');
-    if (slug !== undefined) return c.json({usable: await packagesFor(db, who, slug.slice(0, 120))});
+    if (slug !== undefined) {
+      const usable = await packagesFor(db, who, slug.slice(0, 120));
+      return c.json({usable, used: usable.length ? null : await usedUp(db, me, slug.slice(0, 120))});
+    }
     await giveSlots(db, {who});
     // What was over long ago isn't news any more.
     const [ids, closed] = await Promise.all([
@@ -353,6 +371,34 @@ export const packageRoutes = new Hono()
     if (!Array.isArray(done)) return c.json(priceTaken(done.taken), 422);
     await Promise.all([audit(db, {actorUserId: c.var.viewer.id, action: 'package_edited', target: ['package', id], meta: {on_sale: p.onSale}}), clearServices(db, [...new Set([...done, ...serviceIds])])]);
     return c.json({package: (await adminRows(c, db, id))[0]!});
+  })
+
+  .delete('/admin/:id{[0-9]+}', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.PAYMENTS_MANAGE), withDb, async c => {
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    const found = id ? await db.package.findUnique({where: {id}, select: {name: true, priceKey: true, services: {select: {appointmentId: true}, take: L.packageServices}, _count: {select: {sales: true, bought: true}}}}) : null;
+    if (!id || !found) return c.json(problem('not_found', 'No such package.'), 404);
+    const sold = () => c.json(problem('package_sold', 'It was sold before, so it can’t be deleted. Take it off sale instead.'), 409);
+    // Somebody just subscribed, and their first slots are still to come (`giveSlots`).
+    const [due] = await db.$queryRaw<{id: number}[]>`SELECT m."id" FROM "packages" p JOIN "memberships" m ON m."price_key" = p."price_key" WHERE p."id" = ${id} AND p."on_sale" AND ${OPEN} LIMIT 1`;
+    if (due || found._count.sales || found._count.bought) return sold();
+    // A subscription's checkout leaves nothing here until it is paid, so somebody may be at one. A price that can't be read may be one too.
+    const price = pricesIn(await packagePrices(db, c.req.url, {now: true})).get(found.priceKey);
+    const waits = !price || price.renews !== null;
+    try {
+      const {count} = await db.package.deleteMany({where: {id, ...(waits ? {onSale: false, updatedAt: {lt: payingSince()}} : {})}});
+      if (!count) {
+        return waits && (await db.package.findUnique({where: {id}, select: {id: true}}))
+          ? c.json(problem('package_waits', 'Take it off sale first. It can be deleted 2 days after its last change, in case somebody is paying right now.'), 409)
+          : c.json(problem('not_found', 'No such package.'), 404);
+      }
+    } catch (error) {
+      // P2003: a sale, an unfinished checkout too, or a client's slots point at it (Restrict).
+      if ((error as {code?: unknown} | null)?.code === 'P2003') return sold();
+      throw error;
+    }
+    await Promise.all([audit(db, {actorUserId: c.var.viewer.id, action: 'package_deleted', target: ['package', id], meta: {name: found.name}}), clearServices(db, found.services.map(s => s.appointmentId))]);
+    return c.json({ok: true});
   })
 
   .post('/admin/bought/:id/correct', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.PAYMENTS_MANAGE), correctBody, withDb, async c => {

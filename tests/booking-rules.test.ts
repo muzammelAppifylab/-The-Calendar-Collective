@@ -196,6 +196,7 @@ describe('maskEmail', () => {
 describe('answersExcerpt', () => {
   it('shows the first answer, cut to 80 characters', () => {
     expect(answersExcerpt([{questionId: 1, label: 'Topic', value: 'Pricing'}])).toBe('Topic: Pricing');
+    expect(answersExcerpt([{questionId: 1, label: 'What would you like to cover?', value: 'Plan'}])).toBe('What would you like to cover? Plan');
     const long = answersExcerpt([{questionId: 1, label: 'Notes', value: 'x'.repeat(200)}])!;
     expect(long).toHaveLength(80);
     expect(long.endsWith('…')).toBe(true);

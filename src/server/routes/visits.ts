@@ -1,6 +1,6 @@
 import {type Context, Hono} from 'hono';
 
-import {BOOKING_LIMITS as L, type BookingStatus} from '../../lib/booking';
+import {BOOKING_LIMITS as L, type BookingStatus, changeKind} from '../../lib/booking';
 import {calendarWords} from '../../lib/booking-page';
 import {inLanguage, textsOf} from '../../lib/own-texts';
 import type {Every, StaffVisits, Visits} from '../../lib/series';
@@ -14,7 +14,7 @@ import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {cancelBookings} from '../booking-actions';
 import {refundOwed} from '../booking-money';
-import {isRequestEnd, joinPath, manageLinkToken, managePath, PLATFORM_MEETING} from '../booking-notices';
+import {joinPath, manageLinkToken, managePath, neverBooked, PLATFORM_MEETING} from '../booking-notices';
 import {ownBookings, staffScopeSql} from '../booking-queries';
 import {hostsOfBookings} from '../booking-hosts';
 import {answerIn, bookingLanguage} from '../client-language';
@@ -175,7 +175,7 @@ export const visitRoutes = new Hono()
     const db = c.var.db;
     c.header('Cache-Control', 'private, no-store');
     const set = await setOf(db, c.req.valid('param').token);
-    const rows = set?.rows.filter(r => r.status !== 'PENDING_PAYMENT' && r.status !== 'PENDING_APPROVAL' && !isRequestEnd(r.cancelReason)) ?? [];
+    const rows = set?.rows.filter(r => !neverBooked(r)) ?? [];
     if (!rows.length) return c.json(notFound(c), 404);
     const site = new URL(config.siteUrl ?? c.req.url).origin;
     const [hosts, settings] = await Promise.all([hostsOfBookings(db, rows.map(r => r.id)), loadBookingSettings(db)]);
@@ -200,6 +200,7 @@ export const visitRoutes = new Hono()
           joinUrl,
           t,
           manageUrl: token && `${site}${managePath(token)}`,
+          changes: r.status === 'CONFIRMED' ? changeKind(r.appointment, r.startsAt) : null,
           attendees: [],
           siteHost: new URL(site).host,
           now: new Date(),

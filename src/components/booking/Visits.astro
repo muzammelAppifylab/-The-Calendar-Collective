@@ -22,13 +22,16 @@ const when = (v: Visits['visits'][number]) => {
   return t('when.short', {date: day, from: timeIn(t, v.startsAt, v.timezone), to: timeIn(t, v.endsAt, v.timezone)});
 };
 const left = set.visits.filter(v => v.status === 'CONFIRMED' && v.canCancel && new Date(v.endsAt).getTime() > now).length;
+// Only what they may still do by themselves.
+const [move, cancel] = [set.visits.some(v => v.canMove), set.visits.some(v => v.canCancel)];
+const hint = chain
+  ? move && cancel && t('visits.chainHint')
+  : [set.every && `${t(`every.${set.every}`)}.`, move && cancel ? t('visits.hint') : move ? t('visits.hint.move') : cancel && t('visits.hint.cancel')].filter(Boolean).join(' ');
 ---
 
 <section class="bk-manage-card bk-set" aria-labelledby="visits-title" data-visits data-token={token}>
   <h2 id="visits-title" class="bk-step-title">{chain ? t('visits.together') : t('visits.all', {count: set.visits.length})}</h2>
-  <p class="field-hint">
-    {chain ? t('visits.chainHint') : `${set.every ? `${t(`every.${set.every}`)}. ` : ''}${t('visits.hint')}`}
-  </p>
+  {hint && <p class="field-hint">{hint}</p>}
   <ol class="bk-visits">
     {
       set.visits.map(v => (

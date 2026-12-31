@@ -42,6 +42,7 @@ import {
   LoadingBlock,
   LoadMore,
   Notice,
+  NotNewest,
   Menu,
   type MenuItem,
   PageHeader,
@@ -67,6 +68,9 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /* -------------------------------- schedules -------------------------------- */
 
+/** Without the keys React tells the rows apart by. */
+const overridesOnly = (list: Override[]) => list.map(({key: _key, ...o}) => o);
+
 const SCHEDULE_EMPTY = {name: '', timezone: 'UTC'};
 const SCHEDULE_RULES = {
   name: [rules.required('Enter a name, like “Working hours”.'), rules.maxLength(L.scheduleName, `A name needs 1 to ${L.scheduleName} characters.`)],
@@ -77,6 +81,7 @@ function ScheduleDrawer({
   editingId,
   ownerId,
   first,
+  known,
   onClose,
   readOnly,
 }: {
@@ -87,6 +92,8 @@ function ScheduleDrawer({
   ownerId: number | null;
   /** The host has none yet: this one becomes the default whatever is ticked. */
   first: boolean;
+  /** The shown host's schedules: two never get the same name. */
+  known: ScheduleSummary[];
   onClose: () => void;
   /** Shown, never saved (`seeSetup` only). */
   readOnly: boolean;
@@ -94,8 +101,13 @@ function ScheduleDrawer({
   const queryClient = useQueryClient();
   const toast = useToast();
   const isNew = editingId === null;
-  const detail = useQuery({...scheduleQuery(editingId ?? 0), enabled: open && !isNew});
-  const form = useForm(SCHEDULE_EMPTY, SCHEDULE_RULES);
+  // Read again each time it opens: another tab may have saved it.
+  const detail = useQuery({...scheduleQuery(editingId ?? 0), enabled: open && !isNew, staleTime: 0});
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const was = known.find(s => s.id === editingId);
+  const nameFree = (name: string) =>
+    (isNew || (was && !same(name, was.name))) && known.some(s => s.id !== editingId && same(name, s.name)) ? 'Another schedule has this name. Choose a different one.' : null;
+  const form = useForm(SCHEDULE_EMPTY, {...SCHEDULE_RULES, name: [...SCHEDULE_RULES.name, nameFree]});
   const [week, setWeek] = useState<Range[][]>(DEFAULT_WEEK);
   const [overrides, setOverrides] = useState<Override[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -111,33 +123,50 @@ function ScheduleDrawer({
 
   // Fill it once per opening: defaults for a new one, the saved hours for an edit.
   const filledFor = useRef<number | 'new' | null>(null);
+  /** Counts up when the newest copy was asked for: the form is filled again from it. */
+  const [newest, setNewest] = useState(0);
   const editing: ScheduleDetail | undefined = detail.data?.schedule;
+  /** The `updatedAt` of the copy the form was filled from: a save says so, and is refused when somebody saved since. */
+  const seen = useRef<string | undefined>(undefined);
+  /** What the form holds, and what it held when it was filled. */
+  const content = JSON.stringify([form.values, week, overridesOnly(overrides), tripsPayload(trips), makeDefault]);
+  const [clean, setClean] = useState<string | null>(null);
   useEffect(() => {
     if (!open) {
       filledFor.current = null;
       return;
     }
-    const target = isNew ? 'new' : editing ? editing.id : null;
+    // Never from an older copy: holidays added a moment ago would be saved away.
+    const target = isNew ? 'new' : editing && !detail.isFetching && !detail.error ? editing.id : null;
     if (target === null || filledFor.current === target) return;
     filledFor.current = target;
     setTried(false);
     setServer({});
     save.reset();
-    if (editing && !isNew) {
-      form.reset({name: editing.name, timezone: editing.timezone});
-      setWeek(weekOf(editing.weeklyHours));
-      setOverrides(overridesOf(editing.dateOverrides));
-      setTrips(tripsOf(editing.trips));
-      setMakeDefault(editing.isDefault);
-    } else {
-      form.reset({name: '', timezone: browserTimeZone()});
-      setWeek(DEFAULT_WEEK());
-      setOverrides([]);
-      setTrips([]);
-      setMakeDefault(first);
-    }
+    const saved = isNew ? undefined : editing;
+    const values = saved ? {name: saved.name, timezone: saved.timezone} : {name: '', timezone: browserTimeZone()};
+    const hours = saved ? weekOf(saved.weeklyHours) : DEFAULT_WEEK();
+    const dates = saved ? overridesOf(saved.dateOverrides) : [];
+    const away = saved ? tripsOf(saved.trips) : [];
+    const usual = saved ? saved.isDefault : first;
+    seen.current = saved?.updatedAt;
+    form.reset(values);
+    setWeek(hours);
+    setOverrides(dates);
+    setTrips(away);
+    setMakeDefault(usual);
+    setClean(JSON.stringify([values, hours, overridesOnly(dates), tripsPayload(away), usual]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isNew, editing]);
+  }, [open, isNew, editing, detail.isFetching, detail.error, newest]);
+  const loadNewest = async () => {
+    const {error} = await detail.refetch();
+    if (error) return toast.danger('The newest could not load. Try again.');
+    filledFor.current = null;
+    setNewest(n => n + 1);
+  };
+  // Once it is filled, what was typed stays, also when a later read fails.
+  const failed = !isNew && detail.error && filledFor.current !== editingId ? detail.error : null;
+  const loading = !isNew && (!editing || (detail.isFetching && filledFor.current !== editingId));
 
   const weekError = server.weeklyHours ?? (tried ? (checkWeek(week) ?? undefined) : undefined);
   const overridesError = server.dateOverrides ?? (tried ? (checkOverrides(overrides) ?? undefined) : undefined);
@@ -174,6 +203,7 @@ function ScheduleDrawer({
     }
     save.mutate({
       ...(isNew && ownerId ? {ownerId} : {}),
+      ...(seen.current ? {seen: seen.current} : {}),
       name: values.name.trim(),
       timezone: values.timezone,
       ...(makeDefault && !editing?.isDefault ? {isDefault: true} : {}),
@@ -193,6 +223,7 @@ function ScheduleDrawer({
       open={open}
       onClose={close}
       dismissible={!save.isPending}
+      unsaved={!readOnly && clean !== null && !loading && content !== clean}
       title={readOnly ? (editing?.name ?? 'Schedule') : isNew ? 'New schedule' : 'Edit schedule'}
       description={
         readOnly
@@ -200,7 +231,7 @@ function ScheduleDrawer({
           : isNew
           ? 'Hours you can reuse: pick this schedule in any appointment’s Availability.'
           : editing?.appointmentCount
-            ? `${plural(editing.appointmentCount, 'appointment uses', 'appointments use')} this schedule: saving changes the hours of every one of them.`
+            ? editing.appointmentCount === 1 ? '1 appointment uses this schedule: saving changes its hours.' : `${editing.appointmentCount} appointments use this schedule: saving changes the hours of every one of them.`
             : 'No appointment uses this schedule yet.'
       }
       onSubmit={event => {
@@ -222,15 +253,15 @@ function ScheduleDrawer({
             <Button variant="secondary" onClick={close} disabled={save.isPending}>
               Cancel
             </Button>
-            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={!isNew && !editing}>
+            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={loading || Boolean(failed)}>
               {isNew ? 'Create schedule' : 'Save schedule'}
             </Button>
           </>
         )
       }>
-      {!isNew && detail.error ? (
-        <ErrorNote error={detail.error} title="The schedule could not load" />
-      ) : !isNew && !editing ? (
+      {failed ? (
+        <ErrorNote error={failed} title="The schedule could not load" />
+      ) : loading ? (
         <LoadingBlock rows={6} />
       ) : (
         // `appt-form`: the hours editor's styles, the same as in the appointment form.
@@ -251,7 +282,12 @@ function ScheduleDrawer({
             />
             <HoursEditor week={week} setWeek={setWeek} overrides={overrides} setOverrides={setOverrides} weekError={weekError} overridesError={overridesError} />
             <TripsEditor trips={trips} setTrips={setTrips} error={tripsError} />
-            {otherError && <ErrorNote error={save.error!} title="Not saved" />}
+            {otherError &&
+              (!isNew && save.error instanceof ApiError && save.error.code === 'changed' ? (
+                <NotNewest error={save.error} pending={detail.isFetching} onLoad={() => void loadNewest()} />
+              ) : (
+                <ErrorNote error={save.error!} title="Not saved" />
+              ))}
           </div>
         </ReadOnlyFields>
       )}
@@ -750,7 +786,7 @@ export function Availability() {
       </Card>
       <LoadMore query={timeOff} />
       <HostCalendarsCard key={hostId ?? 'me'} hostId={hostId} readOnly={readOnly} />
-      <ScheduleDrawer open={scheduleDrawer !== null} editingId={typeof scheduleDrawer === 'number' ? scheduleDrawer : null} ownerId={hostId} first={schedules.data?.items.length === 0} onClose={() => setScheduleDrawer(null)} readOnly={readOnly} />
+      <ScheduleDrawer open={scheduleDrawer !== null} editingId={typeof scheduleDrawer === 'number' ? scheduleDrawer : null} ownerId={hostId} first={schedules.data?.items.length === 0} known={schedules.data?.items ?? []} onClose={() => setScheduleDrawer(null)} readOnly={readOnly} />
       <WhyNotDrawer
         open={whyOpen}
         onClose={() => setWhyOpen(false)}

@@ -30,11 +30,11 @@ export function useInsertTag(form: {values: {subject: string; body: string}; set
   return {insert, forget, used: (part: Part) => ({onFocus: () => void (last.current = part)})};
 }
 
-export function InsertTag({tags, onInsert}: {tags: readonly {name: string; label: string}[]; onInsert: (name: string) => void}) {
+export function InsertTag({tags, onInsert, what = 'A name, a time or an answer'}: {tags: readonly {name: string; label: string}[]; onInsert: (name: string) => void; what?: string}) {
   return (
     <div className="insert-tag">
       <Menu
-        label="Insert a name, a time or an answer"
+        label={`Insert: ${what.toLowerCase()}`}
         align="start"
         trigger={
           <>
@@ -43,7 +43,7 @@ export function InsertTag({tags, onInsert}: {tags: readonly {name: string; label
         }
         items={tags.map(t => ({label: t.label, onSelect: () => onInsert(t.name)}))}
       />
-      <span className="field-hint">A name, a time or an answer. Each reader gets their own.</span>
+      <span className="field-hint">{what}. Each reader gets their own.</span>
     </div>
   );
 }

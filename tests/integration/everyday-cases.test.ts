@@ -100,7 +100,7 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
 
       // Only another time, still with the host who left: refused. To Bob: fine.
       const stays = await admin.post(`/site-api/bookings/admin/${made}/move`, {start: slot(14)});
-      expect([stays.status, stays.json.message]).toEqual([422, 'This booking’s host no longer has an active account. Hand it to somebody else.']);
+      expect([stays.status, stays.json.message]).toEqual([422, 'This booking’s host can’t take bookings any more. Hand it to somebody else.']);
       expect((await admin.post(`/site-api/bookings/admin/${made}/move`, {hostId: bobId})).status).toBe(200);
       expect((await row(made)).hostId).toBe(bobId);
       expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 0, requests: 0, recordings: 0, waiting: 0});
@@ -147,6 +147,67 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
       await db.user.update({where: {id: saraId}, data: {status: 'suspended'}});
       expect((await book(visitor())).status).toBe(409);
       expect(await db.booking.count()).toBe(0);
+    });
+
+    it('a host whose role is taken away is out like a suspended one; somebody who hosts by another role stays', async () => {
+      const id = await make();
+      const adminId = await userId('admin@example.test');
+      await make({title: 'Shave', hostId: adminId});
+      await make({title: 'Both', assignment: 'ROUND_ROBIN', hosts: [{userId: saraId}, {userId: bobId}]});
+      const made = await booked();
+      const waiting = async () => [(await admin.get('/site-api/bookings/admin/attention')).json.hostless, ((await admin.get('/site-api/bookings/admin?when=all&needs=host')).json.items as {id: number}[]).map(b => b.id)];
+      const open = async (slug: string) => (await visitor().get(`/site-api/appointments/${slug}`)).status;
+      const listed = async () => ((await visitor().get('/site-api/services')).json.services as {slug: string}[]).map(s => s.slug).sort();
+      expect([await open('haircut'), await open('shave'), await listed(), await waiting()]).toEqual([200, 200, ['both', 'haircut', 'shave'], [0, []]]);
+      const left = {upcoming: 1, next: [{id: made}], services: [{id, title: 'Haircut', copy: false}]};
+      expect((await admin.get(`/site-api/bookings/admin/leaving/${saraId}?without=stylist`)).json).toMatchObject(left);
+      expect((await admin.get('/site-api/bookings/admin/leaving-role/stylist')).json).toMatchObject(left);
+      // Another role of theirs hosts too: nothing is lost with this one.
+      await giveRole('admin@example.test', 'stylist', OWN);
+      expect((await admin.get(`/site-api/bookings/admin/leaving/${adminId}?without=stylist`)).json).toEqual({upcoming: 0, next: [], services: []});
+
+      // The platform's own route (Users), then the Roles screen's.
+      expect((await admin.request('PUT', `/site-api/admin/users/${saraId}/roles`, {roles: ['member']})).status).toBe(200);
+      expect((await admin.request('DELETE', `/site-api/role-access/stylist/members/${adminId}`)).status).toBe(200);
+      expect([await open('haircut'), await open('shave'), await listed(), await waiting()]).toEqual([404, 200, ['both', 'shave'], [1, [made]]]);
+      expect((await visitor().get(`/site-api/appointments/haircut/slots?from=${today()}&to=${today()}&tz=UTC`)).status).toBe(404);
+      expect((await book(visitor(), {email: 'new@example.test', start: slot(12)})).status).toBe(404);
+      expect((await book(visitor(), {email: 'new@example.test', start: slot(12), appointment: 'shave'})).status).toBe(201);
+      expect((await row(await booked({email: 'pool@example.test', start: slot(13), appointment: 'both'}))).hostId).toBe(bobId);
+      // Staff see it: on the overview, and on the service.
+      const services = (await admin.get('/site-api/appointments/manage')).json.items as {title: string; noHost: boolean}[];
+      expect(Object.fromEntries(services.map(s => [s.title, s.noHost]))).toEqual({Haircut: true, Shave: false, Both: false});
+      expect((await admin.get('/site-api/appointments/manage/paused')).json).toEqual({services: 0, noHost: 1});
+      expect((await admin.get(`/site-api/hosts/manage?hostId=${saraId}`)).json.profile).toMatchObject({canHost: false});
+      // Nobody hands them a booking or a service, and theirs can be handed over.
+      expect((await admin.post('/site-api/appointments/manage', service({title: 'New', hostId: saraId}))).status).toBe(422);
+      expect(((await admin.get(`/site-api/bookings/admin/${made}/hosts`)).json.hosts as {id: number}[]).some(h => h.id === saraId)).toBe(false);
+      expect((await admin.post(`/site-api/bookings/admin/${made}/move`, {hostId: adminId})).status).toBe(200);
+      expect(await waiting()).toEqual([0, []]);
+      expect((await admin.post('/site-api/role-access/stylist/members', {userId: saraId})).status).toBe(200);
+      expect(await open('haircut')).toBe(200);
+    });
+
+    it('a role that hosts no more, or is deleted, stops its hosts at once; the cache can’t book them either', async () => {
+      await make();
+      const boss = await ownerSignedIn(app, undefined, '203.0.113.9');
+      // The owner hosts by the rows of their role, as anybody does.
+      expect((await boss.post('/site-api/appointments/manage', service({title: 'With the owner', hostId: undefined}))).status).toBe(201);
+      expect((await book(visitor(), {appointment: 'with-the-owner', email: 'boss@example.test'})).status).toBe(201);
+      expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(200);
+      const allows = (permissions: string[]) => boss.request('PATCH', '/site-api/admin/roles/stylist', {permissions});
+      expect((await allows(['site:schedule:manage_own'])).status).toBe(200);
+      expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(404);
+      expect((await allows(OWN)).status).toBe(200);
+      expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(200);
+      // Straight in the database: the cached service still says it can be booked.
+      const {id} = await db.role.findUniqueOrThrow({where: {slug: 'stylist'}, select: {id: true}});
+      await db.userRole.deleteMany({where: {roleId: id, userId: saraId}});
+      expect((await book(visitor())).status).toBe(409);
+      expect(await db.booking.count()).toBe(1);
+      await db.userRole.create({data: {roleId: id, userId: saraId}});
+      expect((await boss.request('DELETE', '/site-api/admin/roles/stylist')).status).toBe(200);
+      expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(404);
     });
 
     it('what a host leaves is only for staff who manage every booking', async () => {

@@ -123,7 +123,7 @@ export const errors: Same<typeof source> = {
 
   'err.noList': 'Qui non c’è una lista d’attesa.',
   'err.dayPassed': 'Quel giorno è già passato.',
-  'err.timesFree': 'In quei giorni c’è già un orario libero. Lo scelga nel calendario.',
+  'err.timesFree': 'Scelga un orario nel calendario, oppure qui solo giorni al completo. Giorni con orari liberi: {days}',
   'err.listFull': 'La lista d’attesa è piena. Riprovi un altro giorno.',
   'err.noCalls': 'Al momento qui non si accettano chiamate.',
   'err.nobodyFree': 'Al momento non c’è nessuno disponibile. Scelga piuttosto un orario.',

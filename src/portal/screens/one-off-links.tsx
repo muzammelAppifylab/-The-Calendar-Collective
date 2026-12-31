@@ -136,11 +136,14 @@ export function OneOffLinksDrawer({
   const full = items.length >= L.linksPerAppointment;
   const fieldErrors = create.error instanceof ApiError ? create.error.fields : undefined;
 
+  const wrongEmail = () => (fill.email.trim() && !ANSWER_EMAIL_RE.test(fill.email.trim()) ? 'Enter an email address like name@example.com, or leave it empty.' : undefined);
+
   return (
     <Drawer
       open={open}
       onClose={close}
       dismissible={!create.isPending}
+      unsaved={false}
       title="Link for one client"
       description={
         appointment
@@ -150,9 +153,9 @@ export function OneOffLinksDrawer({
       onSubmit={event => {
         event.preventDefault();
         if (readOnly || create.isPending || !appointment) return;
-        const wrong = fill.email.trim() && !ANSWER_EMAIL_RE.test(fill.email.trim()) ? 'Enter an email address like name@example.com, or leave it empty.' : undefined;
+        const wrong = wrongEmail();
         setEmailError(wrong);
-        if (wrong) return;
+        if (wrong) return document.getElementById('f-link-email')?.focus();
         if (anyTimes) {
           setMade(filledLink(bookingUrl(appointment.slug), fill));
           setCopied(false);
@@ -187,7 +190,7 @@ export function OneOffLinksDrawer({
                 <input id="f-link-name" value={fill.name} onChange={set('name')} maxLength={120} autoComplete="off" />
               </Field>
               <Field id="f-link-email" label="Client’s email" optional error={emailError}>
-                <input id="f-link-email" type="email" value={fill.email} onChange={set('email')} maxLength={254} autoComplete="off" aria-invalid={emailError ? true : undefined} aria-describedby={emailError ? 'f-link-email-error' : undefined} />
+                <input id="f-link-email" type="email" value={fill.email} onChange={set('email')} onBlur={() => setEmailError(wrongEmail())} maxLength={254} autoComplete="off" aria-invalid={emailError ? true : undefined} aria-describedby={emailError ? 'f-link-email-error' : undefined} />
               </Field>
             </div>
             <details className="email-times-more">

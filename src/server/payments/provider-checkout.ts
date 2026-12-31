@@ -114,7 +114,7 @@ export async function startProviderCheckout(
       data: {bookingId: input.bookingId, userId: input.userId, priceId: input.price.id, provider, mode},
       select: {id: true},
     });
-    await tx.booking.update({where: {id: input.bookingId}, data: {checkoutId: bookingCheckoutId(row.id)}, select: {id: true}});
+    await tx.booking.update({where: {id: input.bookingId}, data: {checkoutId: bookingCheckoutId(row.id), ...(input.gateway ? {payGateway: input.gateway} : {})}, select: {id: true}});
     return row;
   });
   if (!checkout) return {ok: false, status: 409, code: 'not_pending'};

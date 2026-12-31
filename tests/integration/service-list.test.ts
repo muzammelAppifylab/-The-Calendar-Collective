@@ -2,7 +2,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
 import {app} from '../../src/server/app';
-import {type Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {type Browser, configureEnv, DATABASE_URL, db, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** The services list (paused, hosts, badges), a copy's title and what it lacks, and an emptied booking link, against a real Postgres. */
 const role = async (slug: string, codenames: string[], user: number) => {
@@ -30,6 +30,7 @@ describe.skipIf(!DATABASE_URL)('the services list and copies (integration, real 
     id = {lena: await userId('lena@example.test'), sara: await userId('sara@example.test'), client: await userId('client@example.test')};
     await role('host', ['site:appointment:manage_own'], id.lena);
     await role('host', ['site:appointment:manage_own'], id.sara);
+    await letHost(id.lena!, id.sara!);
   }, 60_000);
 
   const make = async (title: string, over: Record<string, unknown> = {}) => {

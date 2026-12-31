@@ -174,6 +174,19 @@ describe.skipIf(!DATABASE_URL)('emails that need a yes (integration, real Postgr
       expect((await db.auditEvent.findMany({where: {action: 'contacts_emailed'}})).map(a => a.meta)).toEqual([{people: 3}]);
     });
 
+    it('not to somebody who may not book online, by address or domain; web addresses in it are links', async () => {
+      for (const e of ['maria@example.test', 'bad@example.test', 'one@blocked.test']) await yes(e);
+      await db.blockedClient.createMany({data: ['bad@example.test', 'blocked.test'].map(value => ({value, createdBy: 1}))});
+      expect((await admin.post(`${BASE}/emails/audience`, {audience: {to: 'all'}})).json).toEqual({yes: 1, leftOut: null});
+      emails.length = 0;
+      expect((await send({body: 'Book here: https://example.com/a?b=1&c="2.\n\n(See https://example.com/x). http://plain.test {{first_name}}'})).json.total).toBe(1);
+      expect(emails.map(e => e.to)).toEqual(['maria@example.test']);
+      const html = String((emails[0]!.sent as Json).html);
+      expect(html).toContain('<a href="https://example.com/a?b=1&amp;c=" style="color:#111827">https://example.com/a?b=1&amp;c=</a>&quot;2.');
+      expect(html).toContain('(See <a href="https://example.com/x" style="color:#111827">https://example.com/x</a>).');
+      expect(html.match(/<a /g)).toHaveLength(2);
+    });
+
     it('to a list, or to people picked: the same rule, and never a person who isn’t a contact', async () => {
       await book({email: 'maria@example.test'});
       await book({email: 'ben@example.test', firstName: 'Ben', start: slot(11)});

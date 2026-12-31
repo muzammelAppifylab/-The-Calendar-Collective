@@ -13,15 +13,17 @@ import {Badge, Button, ErrorNote, Select, useConfirm} from '../ui';
 export const dayText = (iso: string) => new Date(iso).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
 export const moneyText = (m: Money | null) => (m ? formatMoney(m.amountMinor, m.currency) : 'Not for sale now');
 
-/** The prices for sale, as a choice. Takes what `form.field()` gives. */
-export function PriceSelect(props: Omit<ComponentProps<typeof Select>, 'options'>) {
+/** The prices for sale, as a choice. Takes what `form.field()` gives. `below`: only those lower than each of these prices, in the same money. */
+export function PriceSelect({below = [], ...props}: Omit<ComponentProps<typeof Select>, 'options'> & {below?: readonly string[]}) {
   const prices = useQuery(salePricesQuery);
-  const list = prices.data?.prices ?? [];
+  const all = prices.data?.prices ?? [];
+  const usual = all.filter(p => below.includes(p.key));
+  const list = all.filter(p => usual.every(u => p.currency === u.currency && p.amountCents < u.amountCents));
   return (
     <Select
       {...props}
       disabled={prices.isPending}
-      options={[{value: '', label: prices.isPending ? 'Loading…' : prices.error ? 'The prices could not load' : list.length ? 'Choose a price' : 'No prices yet'}, ...list.map(p => ({value: p.key, label: `${p.name} · ${formatMoney(p.amountCents, p.currency)}`}))]}
+      options={[{value: '', label: prices.isPending ? 'Loading…' : prices.error ? 'The prices could not load' : list.length ? 'Choose a price' : all.length ? 'No lower price yet' : 'No prices yet'}, ...list.map(p => ({value: p.key, label: `${p.name} · ${formatMoney(p.amountCents, p.currency)}`}))]}
     />
   );
 }

@@ -10,10 +10,12 @@ interface Props {
   /** The page the payment comes back to. */
   back: string;
   label: string;
+  /** The button as big as the others beside it, not the page's main one. */
+  plain?: boolean;
   /** The page's language. */
   t: Say;
 }
-const {action, status, back, label, t} = Astro.props;
+const {action, status, back, label, plain = false, t} = Astro.props;
 ---
 
 <form data-pay={action} data-status={status} data-back={back} novalidate>
@@ -22,5 +24,5 @@ const {action, status, back, label, t} = Astro.props;
     <div class="bk-choices" data-gateway-list></div>
   </fieldset>
   <p class="notice" data-pay-note hidden></p>
-  <button class="button button-lg" type="submit">{label}</button>
+  <button class:list={['button', !plain && 'button-lg']} type="submit">{label}</button>
 </form>

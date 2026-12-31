@@ -45,8 +45,12 @@ export interface PickerOptions {
    */
   firstDay?: string | null;
   lastDay?: string | null;
+  /** No time from this moment on is offered (a move: the membership it was booked with ends): the calendar stops there. */
+  endsAt?: string | null;
   /** The one zone its times are shown in, whatever the visitor's own: no select. */
   fixedZone?: string | null;
+  /** The zone its times are first shown in, when not the visitor's own (a move: the booking's); they can still choose another. */
+  startZone?: string | null;
   /** Two-column time list (embed). */
   twoColumns?: boolean;
   /** Label of the in-row button on the selected time. */
@@ -92,6 +96,20 @@ export function detectTimeZone(): string {
   } catch {
     return 'UTC';
   }
+}
+
+/** The zone the times open in: the only one, the one asked for (when this browser knows it), else the visitor's own. */
+export function openingZone({fixedZone, startZone}: Pick<PickerOptions, 'fixedZone' | 'startZone'>): string {
+  if (fixedZone) return fixedZone;
+  try {
+    if (startZone) {
+      new Intl.DateTimeFormat('en', {timeZone: startZone});
+      return startZone;
+    }
+  } catch {
+    // Not known here.
+  }
+  return detectTimeZone();
 }
 
 /** Every zone the browser knows (for the "change" select), or just the given ones. */
@@ -219,10 +237,10 @@ export function ticketParts(start: string, end: string, timeZone: string) {
     time: rangeText(start, end, timeZone),
   };
 }
-/** "Tue 03": the times column header. */
+/** "Tue 3": the times column header. */
 const columnDate = (iso: string) => {
   const d = toDate(iso);
-  return `${fmt({weekday: 'short', timeZone: 'UTC'}).format(d)} ${pad(d.getUTCDate())}`;
+  return `${fmt({weekday: 'short', timeZone: 'UTC'}).format(d)} ${d.getUTCDate()}`;
 };
 const monthTitle = (month: string) => fmt({month: 'long', year: 'numeric', timeZone: 'UTC'}).format(toDate(`${month}-01`));
 const weekdayNames = (weekStartsOn: number) => {
@@ -279,7 +297,9 @@ export function bookableDays(options: PickerOptions, tz: string): {today: string
   const from = options.firstDay && options.lastDay ? addDays(options.firstDay, -margin) : today;
   // Weekdays are counted, and end, in the service's own zone.
   const last = options.weekdaysIn ? addDays(addDays(todayIn(options.weekdaysIn), weekdaySpan(todayIn(options.weekdaysIn), options.windowDays)), tz === options.weekdaysIn ? 0 : margin) : addDays(today, Math.max(0, options.windowDays));
-  const until = options.firstDay && options.lastDay ? addDays(options.lastDay, margin) : last;
+  const window = options.firstDay && options.lastDay ? addDays(options.lastDay, margin) : last;
+  const end = options.endsAt ? dateIn(new Date(Date.parse(options.endsAt) - 1), tz) : null;
+  const until = end && end < window ? end : window;
   return {today, firstDay: from > today ? from : today, lastDay: until > addDays(today, MAX_AHEAD_DAYS) ? addDays(today, MAX_AHEAD_DAYS) : until};
 }
 
@@ -335,9 +355,15 @@ export function nextOpenButton(words: HTMLElement, lastDay: string, find: () => 
   button.addEventListener('click', async () => {
     if (button.getAttribute('aria-disabled') === 'true') return;
     button.setAttribute('aria-disabled', 'true');
+    button.setAttribute('aria-busy', 'true');
+    const spinner = el('span', 'spinner');
+    spinner.setAttribute('aria-hidden', 'true');
+    button.replaceChildren(spinner, ` ${t('cal.loading')}`);
     const open = await find();
     if (stale()) return;
     button.removeAttribute('aria-disabled');
+    button.removeAttribute('aria-busy');
+    button.textContent = t('cal.nextOpen');
     if (open) go(open);
     else if (open === undefined) words.textContent = t('cal.failed');
     else {
@@ -495,7 +521,7 @@ export function createPicker(options: PickerOptions): Picker | null {
   const slotsHost = options.root.querySelector<HTMLElement>('[data-slots]');
   if (!calHost || !slotsHost) return null;
 
-  let tz = options.fixedZone || detectTimeZone();
+  let tz = openingZone(options);
   let today = '';
   let firstDay = '';
   let lastDay = '';
@@ -667,7 +693,7 @@ export function createPicker(options: PickerOptions): Picker | null {
   }
 
   /* ---- render: times ---- */
-  /** Column header: "Tue 03" (the long date for screen readers) + the 12h / 24h toggle. */
+  /** Column header: "Tue 3" (the long date for screen readers) + the 12h / 24h toggle. */
   function slotsHead(date: string | null) {
     const head = el('div', 'slots-head');
     const h = el('h3', 'slots-date');

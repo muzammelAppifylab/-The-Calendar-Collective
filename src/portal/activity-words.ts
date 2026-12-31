@@ -1,4 +1,5 @@
 import type {ActivityRow} from '../lib/activity';
+import {CONTACT_ACTION_LABELS, type ContactActionKind} from '../lib/contact-actions';
 import type {IconName} from './ui';
 
 type Tone = 'brand' | 'warning' | 'danger' | undefined;
@@ -15,7 +16,7 @@ type Line = {
 /**
  * The actions the server writes (`grep -rn "audit(" src`). An action not
  * listed here still shows, as its own words ("something happened"). The names come from `/site-api/activity`: only
- * those this reader may see. Without one (no permission, or it is gone), its number.
+ * those this reader may see. Without one (no permission, or it is gone), what kind of thing it was: a number says nothing.
  */
 export function describe(event: ActivityRow): Line {
   const line = words(event);
@@ -28,18 +29,21 @@ function words(event: ActivityRow): Line {
   const [kind, id] = event.target ? splitTarget(event.target) : [null, null];
   const onSelf = kind === 'user' && event.actor !== null && String(event.actor.id) === id;
   const user =
-    kind === 'user' && id ? (onSelf ? 'themselves' : (event.targetName ?? `user #${id}`)) : 'someone';
+    kind === 'user' && id ? (onSelf ? 'themselves' : (event.targetName ?? 'someone who left')) : 'someone';
   const meta = event.meta ?? {};
   // What was deleted keeps its name in `meta`.
   const name = kind === 'user' ? null : (event.targetName ?? (typeof meta.name === 'string' && meta.name ? meta.name : null));
   const role = kind === 'role' && id ? `the “${name ?? id}” role` : 'a role';
-  /** `poll “Team lunch”`, or `poll #3` */
-  const the = (noun: string) => (name ? `${noun} “${name}”` : id ? `${noun} #${id}` : `a ${noun}`);
+  /** `poll “Team lunch”`, or `a poll` */
+  const the = (noun: string) => (name ? `${noun} “${name}”` : `${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun}`);
+  /** One that changes contacts has no name: what it does says which. */
+  const contactRule = `the contact automation “${CONTACT_ACTION_LABELS[meta.action as ContactActionKind] ?? 'Change a contact'}”`;
   /** A booking is known by its client; its service is the line under it. */
-  const booking = name ? `${name}’s booking` : `booking #${id}`;
-  const client = name ?? `the client of booking #${id}`;
-  const request = name ? `${name}’s request` : `request #${id}`;
-  const contact = name ?? `contact #${id}`;
+  const booking = name ? `${name}’s booking` : 'a booking';
+  const client = name ?? 'a client';
+  const request = name ? `${name}’s request` : 'a request';
+  const automatic = name ? `the automatic email “${name}”` : 'an automatic email';
+  const contact = name ?? 'a contact';
   const answered = {detail: meta.ok === true ? 'Delivered' : meta.ok === false ? 'Not delivered' : undefined};
   const many = `${typeof meta.bookings === 'number' ? meta.bookings : 'several'} booking${meta.bookings === 1 ? '' : 's'}`;
 
@@ -48,7 +52,8 @@ function words(event: ActivityRow): Line {
   const files = meta.kind === 'contacts' ? 'contacts' : meta.kind === 'tickets' ? 'tickets' : 'bookings';
   const rowsText = typeof meta.rows === 'number' ? `${meta.rows.toLocaleString()} ${meta.rows === 1 ? 'line' : 'lines'}` : undefined;
 
-  const key = typeof meta.key === 'string' ? meta.key : (name ?? `#${id}`);
+  const keyName = typeof meta.key === 'string' ? meta.key : name;
+  const key = keyName ? `API key “${keyName}”` : 'an API key';
 
   // Staff unticked "Email the client".
   const quiet = meta.emailClient === false ? {detail: 'The client wasn’t emailed: staff chose not to'} : {};
@@ -144,6 +149,8 @@ function words(event: ActivityRow): Line {
       };
     case 'appointment_created':
       return {who, what: `created ${the('appointment')}`, icon: 'calendar', tone: 'brand'};
+    case 'appointment_changed':
+      return {who, what: `changed ${the('appointment')}`, icon: 'calendar', detail: Array.isArray(meta.parts) && meta.parts.length ? `Changed: ${meta.parts.join(', ')}` : undefined};
     case 'appointment_type_changed':
       return {who, what: `changed the type of ${the('appointment')}`, icon: 'calendar', detail: meta.type === 'MAGIC_SLOT' ? 'Now a Magic Slot' : meta.type === 'STANDARD' ? 'Now a standard appointment' : undefined};
     case 'appointment_deleted':
@@ -164,13 +171,13 @@ function words(event: ActivityRow): Line {
       return {who, what: `deleted ${services} at once`, icon: 'trash', tone: 'danger'};
     // One that changes contacts sends no email.
     case 'automation_created':
-      if (meta.action) return {who, what: `added ${the('contact automation')}`, icon: 'contact', tone: 'brand'};
+      if (meta.action) return {who, what: `added ${contactRule}`, icon: 'contact', tone: 'brand'};
       return {who, what: `added ${the('booking email')}`, icon: 'mail', tone: 'brand'};
     case 'automation_on':
-      if (meta.action) return {who, what: `turned on ${the('contact automation')}`, icon: 'contact'};
+      if (meta.action) return {who, what: `turned on ${contactRule}`, icon: 'contact'};
       return {who, what: `turned on ${the('booking email')}`, icon: 'mail'};
     case 'automation_off':
-      if (meta.action) return {who, what: `turned off ${the('contact automation')}`, icon: 'contact'};
+      if (meta.action) return {who, what: `turned off ${contactRule}`, icon: 'contact'};
       return {who, what: `turned off ${the('booking email')}`, icon: 'mail'};
     case 'built_in_email_on':
     case 'built_in_email_off':
@@ -180,7 +187,7 @@ function words(event: ActivityRow): Line {
     case 'notice_address_removed':
       return {who, what: 'removed a shared address for booking emails', icon: 'mail'};
     case 'automation_deleted':
-      if (meta.action) return {who, what: `deleted ${the('contact automation')}`, icon: 'trash', tone: 'danger'};
+      if (meta.action) return {who, what: `deleted ${contactRule}`, icon: 'trash', tone: 'danger'};
       return {who, what: `deleted ${the('booking email')}`, icon: 'trash', tone: 'danger'};
     case 'one_off_link_created':
       return {who, what: `made a link for one client${name ? ` to book “${name}”` : ''}`, icon: 'link', tone: 'brand'};
@@ -229,7 +236,7 @@ function words(event: ActivityRow): Line {
     case 'limit_group_deleted':
       return {who, what: `${event.action === 'limit_group_created' ? 'added' : event.action === 'limit_group_changed' ? 'changed' : 'removed'} a limit over several appointments`, icon: 'clock'};
     case 'booking_made':
-      return {who, what: name ? `made a booking for ${name}` : `booked #${id} for a client`, icon: 'calendar-check', ...(meta.waiting === true ? {detail: 'From the waiting list'} : {})};
+      return {who, what: `made a booking for ${client}`, icon: 'calendar-check', ...(meta.waiting === true ? {detail: 'From the waiting list'} : {})};
     case 'booking_approved':
       return {who, what: `approved ${request}`, icon: 'check-circle', ...(meta.free === true ? {detail: 'Nothing to pay'} : {})};
     case 'booking_confirmed_unpaid':
@@ -273,8 +280,10 @@ function words(event: ActivityRow): Line {
       return {who, what: `made ${the('package')}`, icon: 'plus'};
     case 'package_edited':
       return {who, what: `changed ${the('package')}`, icon: 'pencil'};
+    case 'package_deleted':
+      return {who, what: `deleted ${the('package')}`, icon: 'trash', tone: 'danger'};
     case 'package_corrected':
-      return {who, what: `corrected the slots of a client’s ${the('package')}`, icon: 'pencil'};
+      return {who, what: `corrected the slots of a client’s ${name ? the('package') : 'package'}`, icon: 'pencil'};
     case 'membership_corrected':
       return {who, what: 'corrected the slots of a client’s membership', icon: 'pencil'};
     case 'coupon_created':
@@ -322,13 +331,13 @@ function words(event: ActivityRow): Line {
     case 'booking_session_cancelled':
       return {who, what: `cancelled the whole group session of ${booking}`, icon: 'x', tone: 'warning', ...quiet};
     case 'booking_set_cancelled':
-      return {who, what: `cancelled what was left of the visits booked together with ${name ? `${name}’s` : `booking #${id}`}`, icon: 'x', tone: 'warning', ...quiet};
+      return {who, what: name ? `cancelled what was left of the bookings made together with ${name}’s` : 'cancelled what was left of bookings made together', icon: 'x', tone: 'warning', ...quiet};
     case 'booking_link_resent':
       return {who, what: `sent ${client} the link to their booking again`, icon: 'mail'};
     case 'contact_erased':
       return {who, what: 'erased a client’s details', icon: 'trash', tone: 'warning', detail: typeof meta.bookings === 'number' ? `${meta.bookings} booking${meta.bookings === 1 ? '' : 's'}` : undefined};
     case 'contact_added':
-      return {who, what: `added ${contact} to the contacts`, icon: 'user-plus'};
+      return {who, what: name ? `added ${name} to the contacts` : 'added a contact', icon: 'user-plus'};
     case 'contact_edited':
       return {who, what: `edited the details of ${contact}`, icon: 'pencil'};
     case 'contact_listed':
@@ -351,9 +360,9 @@ function words(event: ActivityRow): Line {
     case 'contacts_emailed':
       return {who, what: `emailed ${meta.people === 1 ? '1 contact' : `${Number(meta.people ?? 0).toLocaleString()} contacts`}`, icon: 'mail', tone: 'brand'};
     case 'contact_message_saved':
-      return {who, what: `saved the automatic email ${name ? `“${name}”` : `#${id}`} to contacts`, icon: 'mail'};
+      return {who, what: `saved ${automatic} to contacts`, icon: 'mail'};
     case 'contact_message_deleted':
-      return {who, what: `deleted the automatic email #${id} to contacts`, icon: 'trash'};
+      return {who, what: `deleted ${automatic} to contacts`, icon: 'trash'};
     case 'contact_news_stopped':
       return {who, what: 'stopped news emails to a contact who asked for it', icon: 'mail'};
     case 'deal_deleted':
@@ -377,7 +386,7 @@ function words(event: ActivityRow): Line {
     case 'host_tag_changed':
       return {who, what: `changed a skill or language${named}`, icon: 'user'};
     case 'host_tag_deleted':
-      return {who, what: 'deleted a skill or language', icon: 'trash'};
+      return {who, what: `deleted a skill or language${named}`, icon: 'trash'};
     case 'appointment_pool_changed':
       return {who, what: `changed the hosts of ${the('appointment')}`, icon: 'users'};
     case 'appointment_match_changed':
@@ -441,6 +450,8 @@ function words(event: ActivityRow): Line {
       return {who, what: `sent a ticket of ${the('event')} again`, icon: 'mail'};
     case 'event_ticket_cancelled':
       return {who, what: `cancelled a ticket of ${the('event')}`, icon: 'x'};
+    case 'event_ticket_left':
+      return {who: null, what: `Somebody gave back their ticket of ${the('event')}`, icon: 'x'};
     case 'event_room_opened':
       return {who, what: `opened the online room of ${the('event')}`, icon: 'video'};
     case 'payments_provider_changed':
@@ -456,11 +467,11 @@ function words(event: ActivityRow): Line {
     case 'routing_history_exported':
       return {who, what: `downloaded the answers of ${the('form')}`, icon: 'download', tone: 'warning', detail: rowsText};
     case 'api_key_created':
-      return {who, what: `made API key “${key}”`, icon: 'key'};
+      return {who, what: `made ${key}`, icon: 'key'};
     case 'api_key_deleted':
-      return {who, what: `removed API key “${key}”`, icon: 'trash', tone: 'danger'};
+      return {who, what: `removed ${key}`, icon: 'trash', tone: 'danger'};
     case 'api_key_used':
-      return {who, what: `${KEY_DID[String(meta.did)] ?? 'made a change'} with API key “${key}”`, icon: 'key'};
+      return {who, what: `${KEY_DID[String(meta.did)] ?? 'made a change'} with ${key}`, icon: 'key'};
     case 'role_invite_created':
       return {who, what: `invited someone to ${role}`, icon: 'mail'};
     case 'role_invite_accepted':
@@ -489,10 +500,13 @@ const splitTarget = (target: string): [string, string] => {
   return at < 0 ? [target, ''] : [target.slice(0, at), target.slice(at + 1)];
 };
 
-/** `user_roles_changed` keeps `{added, removed}`: "Added admin · Removed editor". */
+/** Roles are kept by their short name: "front-desk" reads "Front desk". */
+const roleName = (slug: string) => slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll('-', ' ');
+
+/** `user_roles_changed` keeps `{added, removed}`: "Added Admin · Removed Editor". */
 function roleChanges(meta: Record<string, unknown>): string | undefined {
   const list = (value: unknown) =>
-    Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+    Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string').map(roleName) : [];
   const added = list(meta.added);
   const removed = list(meta.removed);
   const parts = [

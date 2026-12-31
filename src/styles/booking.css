@@ -356,7 +356,7 @@
 
 /* ---------------------------------------------------------- slot list -- */
 
-/* Times column header: "Tue 03" + the 12h / 24h toggle (book-page.css .bk-seg). */
+/* Times column header: "Tue 3" + the 12h / 24h toggle (book-page.css .bk-seg). */
 .slots-head {
   display: flex;
   flex-wrap: wrap;
@@ -383,8 +383,8 @@
   list-style: none;
 }
 
-/* Two columns (embed, wide phones). The selected row spans both. */
-.slots.is-2col {
+/* Two columns (embed, wide phones). The selected row spans both. A group session says its seats beside the time: one to a row. */
+.slots.is-2col:not(.is-group) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
@@ -473,6 +473,42 @@
    words ("2 left"); the seat dots step aside (the label still says them). */
 .slots:not(.is-2col) .slot-row.is-selected .seat-meter {
   display: none;
+}
+
+/* Half a row beside Next: the seats left go under the time where they don't fit beside it, in words or dots, not both. */
+.slots.is-group .slot,
+.slots.is-group .slot-meta {
+  flex-wrap: wrap;
+  align-content: center;
+  row-gap: 2px;
+}
+
+.slots.is-group .slot {
+  padding-block: 6px;
+}
+
+.slot-row.is-selected .slot:has(.slot-meta) {
+  padding-inline: var(--space-2);
+}
+
+.slot-row.is-selected .slot-meta {
+  justify-content: center;
+  margin-inline-start: 0;
+}
+
+.slot-row.is-selected .slot:has(.slot-meta) .slot-dot,
+.slot-row.is-selected .slot-meta:has(.seat-chip) .seat-meter,
+.slots:not(.is-2col) .slot-row.is-selected .slot-meta:not(:has(.seat-chip)) {
+  display: none;
+}
+
+.slot-row.is-selected .seat-chip {
+  text-align: center;
+  white-space: normal;
+}
+
+.slot-row.is-selected .slot-next {
+  padding-inline: var(--space-2);
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -49,7 +49,7 @@ const when = (() => {
     return booking.startsAt;
   }
 })();
-const changes = booking && changeKind(booking);
+const changes = booking && changeKind(booking, new Date(booking.startsAt));
 const on = Boolean(booking && booking.status === 'CONFIRMED' && new Date(booking.endsAt) > new Date());
 const title = t(!booking ? (missing ? 'coming.gone' : 'page.unavailable') : !on ? 'coming.off' : booking.attending ? 'coming.done' : 'coming.title');
 ---

@@ -207,6 +207,7 @@ async function tellClient(db: PrismaClient, row: Told): Promise<void> {
       key: `booking-${b.id}-recording`,
       text: [hiLine(loaded, loaded.inviteeName), '', language.t('mail.recording', said)].join('\n'),
       path: `/b/${token}/watch`,
+      button: language.t('record.watch'),
     }).catch(error => {
       if (!(error instanceof DontRetry)) throw error;
     });

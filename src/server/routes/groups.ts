@@ -161,7 +161,7 @@ export const groupRoutes = new Hono()
     if (!group) return notFound(c);
     const [members, appointments] = await Promise.all([
       db.$queryRaw<PublicTeam['members']>`
-        SELECT u."name", hp."slug" FROM "host_group_members" m JOIN "users" u ON u."id" = m."user_id" AND u."status" = 'active'
+        SELECT u."name", hp."slug" FROM "host_group_members" m JOIN "users" u ON u."id" = m."user_id" AND u."status" = 'active' AND ${CAN_HOST}
         LEFT JOIN "host_profiles" hp ON hp."user_id" = u."id" AND hp."page_on"
         WHERE m."group_id" = ${group.id} ORDER BY m."position", m."user_id" LIMIT ${L.members}`,
       listedServices(db, Prisma.sql`a."group_id" = ${group.id}`, L.pageServices),
@@ -253,13 +253,14 @@ export const groupRoutes = new Hono()
   .delete('/:id', ...write, async c => {
     const id = idOf(c.req.param('id'));
     // Its templates stay, with the copies there are now: nobody joins or leaves them by a team any more.
-    const [, {count}] = id
+    const [was, , {count}] = id
       ? await c.var.db.$transaction([
+          c.var.db.hostGroup.findUnique({where: {id}, select: {name: true}}),
           c.var.db.managedTemplate.updateMany({where: {forGroup: true, appointment: {groupId: id}}, data: {forGroup: false}}),
           c.var.db.hostGroup.deleteMany({where: {id}}),
         ])
-      : [null, {count: 0}];
+      : [null, null, {count: 0}];
     if (!count) return notFound(c);
-    await Promise.all([clearSitemap(), audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'group_deleted', target: ['group', id!]})]);
+    await Promise.all([clearSitemap(), audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'group_deleted', target: ['group', id!], meta: {name: was?.name ?? null}})]);
     return c.json({ok: true});
   });

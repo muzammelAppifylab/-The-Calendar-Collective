@@ -1,9 +1,10 @@
 import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
-import {anotherTime, bestEffort, bookAgain, changeLine, confirmationManageToken, formatWhen, hiLine, hostKey, isRecorded, joinPath, laterLink, type Loaded, locationOf, managePath, meetsOnPlatform, siteLink, trySend, whenTag, whereLine, withLine} from './booking-notices';
+import {anotherTime, bestEffort, bookAgain, bookingButton, changeLine, confirmationManageToken, formatWhen, hiLine, hostKey, isRecorded, joinPath, laterLink, type Loaded, locationOf, managePath, meetsOnPlatform, siteLink, trySend, whenTag, whereLine, withLine} from './booking-notices';
 import {type ClientLanguage, english} from './client-language';
 import {enqueueEffects} from './effects';
 import {newsLinks} from './news-link';
+import {changeKind} from '../lib/booking';
 import {titleIn} from '../lib/own-texts';
 import {REFUND_HOW} from '../lib/sales';
 
@@ -55,6 +56,10 @@ function lines(rows: readonly Sibling[], timeZone: string, joins?: readonly stri
   };
 }
 
+/** What the email's link is for: changing them only where the client may move and cancel them (`changeLine` says the rest). */
+const setLine = ({booking, language}: Loaded, rows: readonly Sibling[]): string =>
+  language.t(changeKind(booking.appointment, new Date(rows.at(-1)!.starts_at)) === 'both' ? 'mail.set.link' : 'mail.set.linkOnly');
+
 /** True: this booking's news is (or was) told with the others'. False: it is news of its own, told as any booking's. */
 export async function sendSetNotice(db: PrismaClient, loaded: Loaded): Promise<boolean> {
   const b = loaded.booking;
@@ -104,11 +109,12 @@ async function confirmed(db: PrismaClient, loaded: Loaded): Promise<boolean> {
           '',
           ...withLine(loaded),
           ...(platform ? [] : [whereLine(locationOf(b), {platform}, false, undefined, own)]),
-          t('mail.set.link'),
-          changeLine(loaded),
+          setLine(loaded, rows),
+          changeLine(loaded, new Date(rows.at(-1)!.starts_at)),
         ].join('\n'),
         links: [{label: t('mail.set.calendar'), url: siteLink(`/site-api/visits/${token}/invite.ics`)}, ...(await newsLinks(loaded))],
         path: managePath(token),
+        button: bookingButton(loaded, new Date(rows.at(-1)!.starts_at)),
         template: {ref: 'booking-set-confirmed', variables: {invitee_name: inviteeName, event: loaded.title, ...tags}},
       },
       `confirmation of ${rows.length} from ${b.id}`
@@ -177,7 +183,7 @@ async function cancelled(db: PrismaClient, loaded: Loaded): Promise<boolean> {
               t('mail.set.fileCancels'),
               ...anotherTime(a, t),
             ].join('\n'),
-            ...bookAgain(a),
+            ...bookAgain(a, t),
             template: {ref: 'booking-set-cancelled', variables: {...values, event: loaded.title, ...client.tags}},
           },
         ]
@@ -219,8 +225,9 @@ async function moved(db: PrismaClient, loaded: Loaded): Promise<boolean> {
             language,
             subject: t('mail.set.moved.subject', {count: rows.length}),
             key: `booking-${b.id}-set-rescheduled-v${b.version}-invitee`,
-            text: [hiLine(loaded, '{{invitee_name}}'), '', t('mail.set.moved', {count: rows.length}), ...client.text, ...(isRecorded(loaded) ? [t('mail.recorded')] : []), '', ...withLine(loaded), t('mail.set.fileMoved'), ...(link ? [t('mail.set.link')] : [])].join('\n'),
+            text: [hiLine(loaded, '{{invitee_name}}'), '', t('mail.set.moved', {count: rows.length}), ...client.text, ...(isRecorded(loaded) ? [t('mail.recorded')] : []), '', ...withLine(loaded), t('mail.set.fileMoved'), ...(link ? [setLine(loaded, rows)] : [])].join('\n'),
             path: link?.path,
+            button: bookingButton(loaded, new Date(rows.at(-1)!.starts_at)),
             template: {ref: 'booking-set-rescheduled', variables: {invitee_name: inviteeName, event: loaded.title, ...client.tags}},
           },
         ]

@@ -4,7 +4,7 @@ import {calendarView} from '../src/lib/booking-page';
 import {asRead, correctionProblem, correctionsFor, findTexts, type Translations} from '../src/lib/i18n/corrections';
 import {bookingIn, choiceKey, choiceText, inLanguage, keepChoices, mergeTexts, otherLanguages, ownText, parseTexts, sameTexts, serviceIn, textsOf, titleIn} from '../src/lib/own-texts';
 import {ruleText} from '../src/server/automations';
-import {noticeHtml} from '../src/server/booking-notices';
+import {bookLinkHtml, lineLinksHtml, noticeHtml} from '../src/server/booking-notices';
 import {clientLanguage, ourTexts, pageLanguage, rolesOf} from '../src/server/client-language';
 
 describe('what the owner wrote in other languages', () => {
@@ -89,6 +89,21 @@ describe('the text of an automation', () => {
     expect(noticeHtml(es.body, [], null, 'x', es.written, 'es')).toMatch(/^<div lang="es" dir="ltr"/);
     // The host's own text is never another one.
     expect(ruleText({rule: {...rule, recipient: 'host'}, booking}, clientLanguage('es')).body).toBe('Bring your notes.');
+  });
+
+  it('the link to book again has words in the html, in the language around it', () => {
+    expect(bookLinkHtml(noticeHtml('Again:\n{{booking_url}}', [], null), clientLanguage('es').t)).toContain('Again:<br><a href="{{booking_url}}" style="color:#111827">Reservar otra hora</a></p>');
+  });
+
+  it('the address to join at is a link, in every language; no other address in a text is', () => {
+    const html = (lang: 'en' | 'fr' | 'ar', link: string) => lineLinksHtml(noticeHtml(`Hi https://evil.test/\n${clientLanguage(lang).t('mail.join', {link})}\nWhen: now`, [], null), clientLanguage(lang).t);
+    for (const lang of ['en', 'fr', 'ar'] as const) {
+      const said = html(lang, 'https://a.test/b/x?a=1&b="2');
+      expect(said, lang).toContain('<a href="https://a.test/b/x?a=1&amp;b=&quot;2" style="color:#111827">https://a.test/b/x?a=1&amp;b=&quot;2</a><br>When: now');
+      expect(said.match(/<a /g), lang).toHaveLength(1);
+      expect(html(lang, 'javascript:alert(1)'), lang).not.toContain('<a ');
+      expect(html(lang, 'http://a.test/'), lang).not.toContain('<a ');
+    }
   });
 
   it('an English email to somebody who reads English says nothing about languages', () => {

@@ -4,7 +4,7 @@ import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
 import {giveSlots} from '../../src/server/slots-monthly';
-import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 import {money, resetMoney} from './support/money';
 
 /** Subscription packages: new slots each month (a yearly one has twelve months), none carried over, none before the payment. */
@@ -121,6 +121,12 @@ describe.skipIf(!DATABASE_URL)('monthly slots (integration, real Postgres)', () 
     const [p] = await mine();
     const both = await Promise.all([book(p!.id), book(p!.id, {start: slot(13)})]);
     expect(both.map(r => r.status).sort()).toEqual([201, 409]);
+    // The booking form says they are used, and when new ones come; not to who has none, nor on another service.
+    const asked = async (slug: string, by = member) => (await by.get(`/site-api/packages/mine?appointment=${slug}`)).json;
+    expect(await asked('yoga')).toEqual({usable: [], used: {name: 'Four a month', nextAt: (await mine())[0]!.nextAt}});
+    await service('Boxing');
+    expect(await asked('boxing')).toEqual({usable: [], used: null});
+    expect(await asked('yoga', owner)).toEqual({usable: [], used: null});
     await adds();
   });
 
@@ -140,6 +146,8 @@ describe.skipIf(!DATABASE_URL)('monthly slots (integration, real Postgres)', () 
     await db.membership.update({where: {id: sub}, data: {accessEndsAt: new Date(Date.now() - 1000)}});
     expect((await book(p!.id, {start: slot(15, 3)})).status).toBe(409);
     expect((await mine())[0]).toMatchObject({state: 'ended', nextAt: null});
+    // Called by its package in every state, not by its price.
+    expect((await member.get('/site-api/member-booking/memberships')).json.memberships).toEqual([expect.objectContaining({name: 'Four a month', state: 'over'})]);
   });
 
   it('a cancelled booking gives its slot back: in its month, or by the host into the month of now', async () => {
@@ -159,6 +167,12 @@ describe.skipIf(!DATABASE_URL)('monthly slots (integration, real Postgres)', () 
     const cancelled = await owner.post(`/site-api/bookings/admin/${ids[0]}/cancel`);
     expect(cancelled.status, JSON.stringify(cancelled.json)).toBe(200);
     expect((await mine())[0]!.left).toBe(5);
+    const told = () => emails.filter(e => e.subject?.startsWith('Cancelled: Yoga') && e.text?.includes('Your booking'));
+    expect(told().map(e => e.text?.includes('Your slot goes back'))).toEqual([true]);
+    // By the client, its month is over: nothing to use again, so nothing is promised.
+    expect((await member.post(`/site-api/bookings/mine/${ids[1]}/cancel`, {})).status).toBe(200);
+    expect((await mine())[0]!.left).toBe(5);
+    expect(told().map(e => e.text?.includes('Your slot goes back'))).toEqual([true, false]);
     await adds();
   });
 

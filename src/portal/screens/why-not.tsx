@@ -68,7 +68,7 @@ function Reason({reason, answer, host, onHost, onSchedule}: {reason: WhyReason; 
       fix = toService('Open the appointment');
       break;
     case 'host_gone':
-      text = 'Its host’s account is no longer active.';
+      text = 'Its host can’t take bookings: their account is suspended or gone, or no role lets them host.';
       fix = toService('Choose another host');
       break;
     case 'no_hosts':
@@ -234,6 +234,7 @@ export function WhyNotDrawer({open, onClose, onSchedule, onHost}: {open: boolean
     <Drawer
       open={open}
       onClose={onClose}
+      unsaved={false}
       title="Why is a time missing?"
       description="Choose an appointment and a time to see what is in the way."
       onSubmit={event => {
@@ -254,7 +255,7 @@ export function WhyNotDrawer({open, onClose, onSchedule, onHost}: {open: boolean
           </Button>
         </>
       }>
-      {services.error ? (
+      {services.isLoadingError ? (
         <ErrorNote error={services.error} title="The appointments could not load" />
       ) : services.isPending ? (
         <LoadingBlock rows={4} />

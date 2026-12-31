@@ -17,6 +17,7 @@ import {weekStartOf} from '../lib/week';
 import type {PrismaClient} from '../platform/db';
 import {PLATFORM_MEETING} from './booking-notices';
 import {bookingSql, bookingsOfWho, reachOf, type Who} from './reach';
+import {takesBookings} from './host-people';
 import {appointmentLocationSelect} from './locations';
 import {loadBookingSettings} from './routes/booking-settings';
 import {addDays, dateIn, daysBetween, isCalendarDate, isTimeZone, zonedToUtc} from './slots';
@@ -162,7 +163,7 @@ export const adminSelect = {
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
   locationKind: true,
   locationValue: true,
-  appointment: {select: {id: true, slug: true, title: true, capacity: true, hostId: true, groupId: true, notifyCancelled: true, ...appointmentLocationSelect}},
+  appointment: {select: {id: true, slug: true, title: true, capacity: true, hostId: true, groupId: true, notifyCancelled: true, poll: {select: {bookingId: true}}, ...appointmentLocationSelect}},
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true, recordingFor: true, recordingState: true, recordingDeletesAt: true}, take: 1},
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
@@ -172,6 +173,13 @@ export const adminSelect = {
 } as const;
 
 export type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;
+
+/**
+ * The meeting a poll became for several people: it has no client's address, and `tellVoters` (polls.ts) emails everybody who can
+ * come when its time is set, moved or cancelled. Pure.
+ */
+export const tellsEverybody = (b: {id: number; userId: number | null; email: string | null; erasedAt: Date | null; appointment: {poll: {bookingId: number | null} | null}}): boolean =>
+  b.appointment.poll?.bookingId === b.id && b.userId === null && !b.email && b.erasedAt === null;
 
 export async function userEmails(db: PrismaClient, ids: Array<number | null>, needed: boolean): Promise<Map<number, {email: string; name: string}>> {
   const unique = [...new Set(ids.filter((id): id is number => typeof id === 'number'))];
@@ -206,6 +214,9 @@ export const maskedAnswers = (answers: BookingAnswer[]): BookingAnswer[] =>
     a.kind === 'email' ? {...a, value: maskEmail(a.value)} : a.kind === 'phone' && a.value ? {...a, value: maskPhone(a.value)} : {...a, ...(values ? {values} : {})}
   );
 
+/** `Label: value`; a label that ends its own sentence ("What would you like to cover?") takes no colon. Pure. */
+export const answerLine = (label: string, value: string): string => `${label.trim()}${/[?!:.？؟।]$/.test(label.trim()) ? '' : ':'} ${value}`;
+
 /** The first answer as `Label: value`, cut to 80 characters. */
 export function answersExcerpt(answers: unknown, fullEmails = false): string | null {
   // Without the emails permission an address or a number is never shown: take the first answer that is neither.
@@ -213,7 +224,7 @@ export function answersExcerpt(answers: unknown, fullEmails = false): string | n
     ? (answers as Array<{label?: unknown; value?: unknown; kind?: unknown} | null>).find(a => a && (fullEmails || (a.kind !== 'email' && a.kind !== 'phone')))
     : undefined;
   if (!first || first.value === undefined || first.value === '') return null;
-  const text = `${String(first.label ?? '').trim()}: ${String(first.value).trim()}`.replace(/\s+/g, ' ');
+  const text = answerLine(String(first.label ?? ''), String(first.value).trim()).replace(/\s+/g, ' ');
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
@@ -288,14 +299,14 @@ export async function adminBookingsWhere(
 }
 
 /**
- * Hosts of bookings still to come whose account is no longer active (suspended, or deleted). Reads the upcoming
+ * Hosts of bookings still to come who can't host any more (suspended, deleted, or no role that hosts). Reads the upcoming
  * bookings only, on `(starts_at, id)`; a meeting lasts 12 hours at most, so one still running started today or yesterday.
  */
 export async function hostsWhoLeft(db: PrismaClient, now: Date): Promise<number[]> {
   const rows = await db.$queryRaw<{host_id: number}[]>`
     SELECT DISTINCT h."host_id" FROM "bookings" b JOIN "booking_hosts" h ON h."booking_id" = b."id" AND h."active"
     WHERE b."starts_at" > ${new Date(now.getTime() - 86_400_000)} AND b."ends_at" > ${now} AND b."status" = 'CONFIRMED' AND b."host_id" IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = h."host_id" AND u."status" = 'active')
+      AND NOT ${takesBookings(Prisma.sql`h."host_id"`)}
     LIMIT 500`;
   return rows.map(r => r.host_id);
 }

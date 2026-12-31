@@ -11,6 +11,7 @@
  *   GET  /site-api/bookings/by-token/:token/slots        the times it may move to
  *   PUT  /site-api/bookings/by-token/:token/guests       {guests} who they bring; answers each guest's own links
  *   GET  /site-api/bookings/by-token/:token/invite.ics   the calendar file (its newest version)
+ *   GET  /site-api/visits/:token/invite.ics               the same for all of several booked in one go
  *   /b/<token>/join                                       the platform meeting (a fresh link per click)
  *   /b/<token>/watch                                      its recording, when the service lets clients watch it
  *
@@ -27,7 +28,7 @@ import Visits from '../../../components/booking/Visits.astro';
 import Icon from '../../../components/home/Icon.astro';
 import PayForm from '../../../components/payments/PayForm.astro';
 import Base from '../../../layouts/Base.astro';
-import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, changeKind, cutoffIn, durationText, entryNote, locationIcon, type PublicAppointment} from '../../../lib/booking';
+import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, changeKind, cutoffIn, durationText, entryNote, JOIN_MINUTES, joinOpen, joinsOnline, locationIcon, type PublicAppointment} from '../../../lib/booking';
 import {themeAttr} from '../../../lib/booking-page';
 import {momentIn, timeIn} from '../../../lib/i18n/dates';
 import {cut, SLOT} from '../../../lib/i18n/translate';
@@ -112,6 +113,8 @@ const joinUrl = booking?.platformMeeting
     ? place.value
     : null;
 const meeting = passed ? null : joinUrl;
+/** Too early to join: the page's script shows the link when the time comes. */
+const joinLater = Boolean(booking && meeting && !joinOpen(booking));
 /** Our sentence with a value in it: only the sentence takes the owner's words. */
 const sayWithValue = (key: 'where.callHost' | 'where.hostCallsOn', number: string) => say(t(key, {number: SLOT})).replace(SLOT, () => number);
 /** Where, in words (the invitee's own number is masked by the API: `•••• 0000`). */
@@ -136,14 +139,15 @@ const keepDuration = booking && appointment?.durationOptions?.includes(booking.a
 const calendar =
   booking && booking.status === 'CONFIRMED' && !passed
     ? {
-        ics: `/site-api/bookings/by-token/${token}/invite.ics`,
+        // Of several booked in one go: all of them, as the file in their email. Google's link takes only one.
+        ics: set ? `/site-api/visits/${token}/invite.ics` : `/site-api/bookings/by-token/${token}/invite.ics`,
         google: googleCalendarUrl({
           title: booking.calendar.title,
           startAt: new Date(booking.startsAt),
           endAt: new Date(booking.endsAt),
           timezone: booking.timezone,
           location: place?.kind === 'IN_PERSON' ? (place.value ?? t('where.inPerson')) : place?.kind === 'LINK' ? place.value : place?.kind === 'PHONE_HOST' ? t('where.phone', {number: String(place.value)}) : null,
-          details: [booking.calendar.text, entryNote(booking, t)].filter(Boolean).join('\n\n'),
+          details: [booking.calendar.text, entryNote({allowCancel: canCancel, allowMove: movable}, t, joinsOnline(place?.kind))].filter(Boolean).join('\n\n'),
         }),
       }
     : null;
@@ -224,7 +228,11 @@ const withHost = cut(t('done.with', {host: SLOT}));
           data-weekdays={appointment?.windowWeekdays ? appointment.timezone : undefined}
           data-from={appointment?.bookingFrom ?? undefined}
           data-until={appointment?.bookingUntil ?? undefined}
+          data-move-ends={booking.moveEndsAt}
           data-zone={appointment?.lockTimezone ? appointment.timezone : undefined}
+          data-start={booking.startsAt}
+          data-end={booking.endsAt}
+          data-booked-zone={booking.timezone}
           data-request={request ? '1' : undefined}
           data-ask={booking.moveAsked ? '1' : undefined}
           data-duration={keepDuration ?? ''}>
@@ -297,6 +305,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
                         <span class="fact-more">{t('done.or', {when: text})}</span>
                       ))}
                       <span class="fact-hint" data-when-tz>{zoneLabel(booking.timezone)}</span>
+                      <span class="fact-hint" data-when-also hidden></span>
                     </dd>
                   </div>
                   <div class="fact">
@@ -324,9 +333,12 @@ const withHost = cut(t('done.with', {host: SLOT}));
                     </dt>
                     <dd>
                       {meeting ? (
-                        <a href={meeting} rel="noopener noreferrer" target="_blank">
-                          {t('where.join')}
-                        </a>
+                        <>
+                          {joinLater && <span data-join-later>{t('where.joinFrom', {min: JOIN_MINUTES})}</span>}
+                          <a href={meeting} rel="noopener noreferrer" target="_blank" data-join-at={joinLater ? booking.startsAt : undefined} data-join-min={joinLater ? JOIN_MINUTES : undefined} hidden={joinLater}>
+                            {t('where.join')}
+                          </a>
+                        </>
                       ) : (
                         <bdi>{placeText}</bdi>
                       )}
@@ -347,7 +359,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
                         <Icon name="card" size={16} />
                         <span class="visually-hidden">{t('word.payment')}</span>
                       </dt>
-                      <dd>{t(canCancel ? 'package.paidBack' : 'package.paid')}</dd>
+                      <dd>{t(canCancel ? 'package.paidBack' : 'package.paid')}{canCancel && booking.packageMonthly && ` ${t('package.monthOver')}`}</dd>
                     </div>
                   )}
                   {booking.fromMembership && !ended && (
@@ -392,10 +404,10 @@ const withHost = cut(t('done.with', {host: SLOT}));
                   <span class="bk-details-label">{t('done.addCalendar')}</span>
                   <div class="bk-add-buttons">
                     <a class="button ghost small-button" href={calendar.google} rel="noopener noreferrer" target="_blank">
-                      Google
+                      Google{set && ` · ${t('visits.this')}`}
                     </a>
-                    <a class="button ghost small-button" href={calendar.ics} download="booking.ics">
-                      Apple / Outlook (.ics)
+                    <a class="button ghost small-button" href={calendar.ics} download={set ? 'bookings.ics' : 'booking.ics'}>
+                      Apple / Outlook (.ics){set && ` · ${t('visits.all', {count: set.visits.length})}`}
                     </a>
                   </div>
                 </div>
@@ -508,9 +520,6 @@ const withHost = cut(t('done.with', {host: SLOT}));
                   <button class="button" type="button" data-move-yes>
                     {t('manage.moveYes')}
                   </button>
-                  <button class="button ghost" type="button" data-move-no>
-                    {t('manage.moveNo')}
-                  </button>
                 </div>
               </div>
               <button class="button link bk-back" type="button" data-reschedule-close>
@@ -550,7 +559,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
 </Base>
 
 <script>
-  import {whenText} from '../../../lib/booking-picker';
+  import {openingZone, whenText} from '../../../lib/booking-picker';
   import {openPicker} from '../../../lib/booking-picker-views';
   import type {GuestLink, Slot} from '../../../lib/booking';
   import {bindManagePay} from '../../../lib/manage-pay';
@@ -630,6 +639,19 @@ const withHost = cut(t('done.with', {host: SLOT}));
     const payForm = q<HTMLFormElement>('[data-pay-box] form');
     if (payForm) bindManagePay(payForm, q<HTMLElement>('[data-pay-signin]'));
 
+    /* ---- join: its link shows by itself when the meeting opens ---- */
+    const join = q<HTMLElement>('[data-join-at]');
+    if (join) {
+      const opensAt = Date.parse(join.dataset.joinAt!) - Number(join.dataset.joinMin) * 60_000;
+      const timer = window.setInterval(() => {
+        if (!join.isConnected) return window.clearInterval(timer);
+        if (Date.now() < opensAt) return;
+        window.clearInterval(timer);
+        join.hidden = false;
+        q<HTMLElement>('[data-join-later]')?.remove();
+      }, 10_000);
+    }
+
     /* ---- cancel ---- */
     const cancelBox = q<HTMLElement>('[data-cancel-box]');
     const cancelOpen = q<HTMLButtonElement>('[data-cancel-open]');
@@ -663,16 +685,28 @@ const withHost = cut(t('done.with', {host: SLOT}));
     const openButton = q<HTMLButtonElement>('[data-reschedule-open]');
     const moveBox = q<HTMLElement>('[data-move-box]');
     const moveYes = q<HTMLButtonElement>('[data-move-yes]');
-    const moveNo = q<HTMLButtonElement>('[data-move-no]');
+    const keepTime = q<HTMLButtonElement>('[data-reschedule-close]');
     let chosen: Slot | null = null;
     let zone = 'UTC';
     let pickerMade = false;
+
+    /** The time it has now, also in the zone the new times are shown in, when that isn't its own. */
+    const showNow = (tz: string) => {
+      const also = q<HTMLElement>('[data-when-also]');
+      const {start, end, bookedZone} = root.dataset;
+      if (!also || !start || !end) return;
+      also.hidden = tz === bookedZone;
+      also.textContent = also.hidden ? '' : t('when.zone', {when: whenText(start, end, tz), zone: tz.replaceAll('_', ' ')});
+    };
 
     const openMove = (focus: boolean) => {
       if (!panel) return;
       panel.hidden = false;
       if (!pickerMade) {
         pickerMade = true;
+        // The booking's own zone first, so the new times read like the one it has now.
+        const zones = {fixedZone: root.dataset.zone, startZone: root.dataset.bookedZone};
+        showNow(openingZone(zones));
         openPicker({
           root: panel,
           slug: root.dataset.slug ?? '',
@@ -684,11 +718,13 @@ const withHost = cut(t('done.with', {host: SLOT}));
           weekdaysIn: root.dataset.weekdays,
           firstDay: root.dataset.from,
           lastDay: root.dataset.until,
-          fixedZone: root.dataset.zone,
+          endsAt: root.dataset.moveEnds,
+          ...zones,
           duration: () => Number(root.dataset.duration) || null,
           nextLabel: t('manage.choose'),
           onSelect(slot, tz) {
             zone = tz;
+            showNow(tz);
             // The question is about the time chosen before: another one is asked again.
             if (moveBox && slot?.start !== chosen?.start) moveBox.hidden = true;
           },
@@ -709,22 +745,20 @@ const withHost = cut(t('done.with', {host: SLOT}));
     openButton?.addEventListener('click', () => openMove(true));
     // The host asked for a new time: the calendar is what they came for.
     if (root.dataset.ask) openMove(false);
-    const close = () => {
+    keepTime?.addEventListener('click', () => {
+      if (moveBox) moveBox.hidden = true;
       if (panel) panel.hidden = true;
       openButton?.focus();
-    };
-    q<HTMLButtonElement>('[data-reschedule-close]')?.addEventListener('click', close);
-    moveNo?.addEventListener('click', () => {
-      if (moveBox) moveBox.hidden = true;
-      panel?.querySelector<HTMLElement>('#reschedule-title')?.focus();
     });
     moveYes?.addEventListener('click', async () => {
       if (!chosen) return;
       const error = q<HTMLElement>('[data-move-error]');
       if (error) error.hidden = true;
-      const reset = busy(moveYes, t('manage.moving'), moveNo ? [moveNo] : []);
+      const reset = busy(moveYes, t('manage.moving'), keepTime ? [keepTime] : []);
       const {ok, data} = await post(`${base}/reschedule`, {start: chosen.start, timezone: zone});
       if (!ok) {
+        // Cancelled since the page was opened: the page as it is now says so, and what they can still do.
+        if (data?.error === 'not_active') return showAgain('cancelled');
         reset();
         fail(error, data);
         return;

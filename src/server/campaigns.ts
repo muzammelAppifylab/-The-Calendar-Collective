@@ -40,11 +40,13 @@ const KEEP_ADDRESS_DAYS = 90;
 /** Tests swap this. */
 export const campaignDeps = {now: () => Date.now()};
 
-const yesOf = (email: Prisma.Sql) => Prisma.sql`EXISTS (SELECT 1 FROM "email_consents" y WHERE y."email" = ${email} AND y."kind" = 'news' AND y."stopped_at" IS NULL)`;
+/** Not somebody who may not book online (`blocked_clients`, their address or its domain): these emails ask to come and book. */
+const welcome = (email: Prisma.Sql) => Prisma.sql`NOT EXISTS (SELECT 1 FROM "blocked_clients" bc WHERE bc."value" IN (${email}, split_part(${email}, '@', 2)))`;
+const yesOf = (email: Prisma.Sql) => Prisma.sql`(EXISTS (SELECT 1 FROM "email_consents" y WHERE y."email" = ${email} AND y."kind" = 'news' AND y."stopped_at" IS NULL) AND ${welcome(email)})`;
 
 /** The addresses of an audience, each once (`t(email)`, lower-cased; null for a person without one). `all`: the yeses themselves. */
 function audienceSql(audience: Exclude<Audience, {to: 'people'}> | {to: 'people'; handles: Handle[]}): Prisma.Sql {
-  if (audience.to === 'all') return Prisma.sql`SELECT y."email" FROM "email_consents" y WHERE y."kind" = 'news' AND y."stopped_at" IS NULL`;
+  if (audience.to === 'all') return Prisma.sql`SELECT y."email" FROM "email_consents" y WHERE y."kind" = 'news' AND y."stopped_at" IS NULL AND ${welcome(Prisma.sql`y."email"`)}`;
   if (audience.to === 'list') {
     return Prisma.sql`SELECT DISTINCT COALESCE(ct."email", lower(u."email")) AS "email"
       FROM "contact_list_members" m JOIN "contacts" ct ON ct."id" = m."contact_id" LEFT JOIN "users" u ON u."id" = ct."user_id" WHERE m."list_id" = ${audience.listId}`;
@@ -120,21 +122,28 @@ export async function startCampaign(
   );
 }
 
-/** Asks for a run; a refused ask loses nothing (the cleanup asks again). */
-export async function kickCampaign(requestUrl: string | URL, id: number, part = 1): Promise<void> {
+/** Asks for a run; a refused ask loses nothing (the cleanup asks again). `again`: staff pressed "Send again", maybe within the minute of the last ask. */
+export async function kickCampaign(requestUrl: string | URL, id: number, part = 1, again = false): Promise<void> {
   try {
-    await sendJob(requestUrl, NEWS_LIST, {id}, {key: `news-${id}-${part}-${Math.floor(Date.now() / 60_000)}`, label: 'Emails to contacts'});
+    await sendJob(requestUrl, NEWS_LIST, {id}, {key: `news-${id}-${part}-${again ? `again-${Date.now()}` : Math.floor(Date.now() / 60_000)}`, label: 'Emails to contacts'});
   } catch (error) {
     console.warn(`[news] run not asked: ${(error as Error).message}`.slice(0, 200));
   }
 }
+
+/** Web addresses staff wrote, as links (the text is escaped already). https only; a full stop or a bracket after one isn't part of it. */
+const addressLinks = (html: string) =>
+  html.replace(/https:\/\/(?:&amp;|[^\s<>&{}])+/g, found => {
+    const url = found.replace(/[.,;:!?)\]]+$/, '');
+    return `<a href="${url}" style="color:#111827">${url}</a>${found.slice(url.length)}`;
+  });
 
 /** The email as every recipient gets it: `{{first_name}}` is the only thing that differs. */
 export const newsContent = (subject: string, body: string, ref: string) => ({
   stream: 'marketing' as const,
   subject,
   text: body,
-  html: noticeHtml(body, [], null),
+  html: addressLinks(noticeHtml(body, [], null)),
   template: {ref, variables: [{name: 'first_name', default: 'there'}]},
 });
 

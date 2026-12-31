@@ -29,7 +29,6 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
               <span class="host-item-head">
                 <span class="host-item-name"><span class="type-dot" aria-hidden="true"></span><span class="host-item-title">{a.title}</span></span>
                 <span class="type-chip">{t(a.capacity > 1 ? 'kind.group' : 'kind.one')}</span>
-                {!a.paused && <span class="host-item-go">{t('embed.book')} <Icon name="arrow-right" size={14} /></span>}
               </span>
               <span class="host-item-facts">
                 <span><Icon name="clock" size={14} /> {durationsText(a.durationOptions, t)}</span>
@@ -37,6 +36,7 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
                 {price && <span>{t(a.free ? 'price.free' : 'price.paid')}</span>}
                 {a.membersOnly && <span class="host-item-flag">{t('services.members')}</span>}
                 {a.paused && <span class="host-item-flag">{t('paused.title')}</span>}
+                {!a.paused && <span class="host-item-go">{t('embed.book')} <Icon name="arrow-right" size={14} /></span>}
               </span>
               {a.description && <span class="host-item-desc">{a.description}</span>}
             </a>

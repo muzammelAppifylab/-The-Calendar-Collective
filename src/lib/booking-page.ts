@@ -235,7 +235,7 @@ export function chosenQuery(at: URLSearchParams, viaLink = false): string {
 /* ------------------------------ what the page's script reads ------------------------------ */
 
 /** The `data-…` of a booking page or embed, read by `booking-flow.ts`. Public facts about the service only. */
-export function bookingData(a: PublicAppointment, own: (OwnWords & Partial<Pick<BookingSettings, 'weekStartsOn'>>) | null | undefined): Record<string, string | number | undefined> {
+export function bookingData(a: PublicAppointment, own: (OwnWords & Partial<Pick<BookingSettings, 'weekStartsOn' | 'contactEmail' | 'contactPhone'>>) | null | undefined): Record<string, string | number | undefined> {
   // Read by a page in English only: in every other language our sentences have a place for them.
   const said = own && wordsIn(own, 'en');
   const words = said && (said.wordHost || said.wordGuest || said.wordEvent) ? JSON.stringify(said) : undefined;
@@ -264,6 +264,7 @@ export function bookingData(a: PublicAppointment, own: (OwnWords & Partial<Pick<
     'data-wait': a.waitMin || undefined,
     'data-layout': a.bookingLayout,
     'data-week-start': own?.weekStartsOn ?? 1,
+    'data-contact': own?.contactEmail || own?.contactPhone ? '1' : undefined,
     'data-words': words,
   };
 }

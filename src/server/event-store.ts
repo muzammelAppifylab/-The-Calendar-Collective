@@ -12,6 +12,7 @@ import {
   type EventStatus,
   EVENT_LIMITS as L,
   type LostReason,
+  type MyTicket,
   type PeopleFilter,
   PLACE_KINDS,
   type PlaceKind,
@@ -30,7 +31,7 @@ import type {PrismaClient} from '../platform/db';
 import {siteLink} from './booking-notices';
 import {maskEmail} from './booking-queries';
 import {bookingsMeanwhile} from './event-hosts';
-import {BINDS, takenSeats} from './events';
+import {BINDS, takenSeats, ticketPath} from './events';
 import {sellingCatalogue} from './payments/settings';
 import {maxPerSale} from './sale-checkout';
 import {clearSiteMenu} from './site-menu';
@@ -271,9 +272,42 @@ export const personOf = (p: PersonRow, fullEmails: boolean): EventPerson => ({
   owed: p.sales.filter(s => s.needsRefund).map(s => s.id),
 });
 
-/** Whose ticket staff look at: whoever got one, or paid for one. Not everybody who only began. */
-const REAL: Prisma.EventSignupWhereInput = {OR: [{status: 'CONFIRMED'}, {status: 'CANCELLED', cancelReason: {in: ['staff', 'event', 'full']}}, {sales: {some: CAME}}]};
+/**
+ * Whose ticket staff look at: whoever got one, or paid for one. Not everybody who only began: `left` is a ticket given back when
+ * it was free (`canLeave`), and seats somebody didn't want to pay for when it wasn't.
+ */
+const REAL: Prisma.EventSignupWhereInput = {
+  OR: [{status: 'CONFIRMED'}, {status: 'CANCELLED', cancelReason: {in: ['staff', 'event', 'full']}}, {status: 'CANCELLED', cancelReason: 'left', kind: {priceKey: null}}, {sales: {some: CAME}}],
+};
 const SHOW: Record<PeopleFilter, Prisma.EventSignupWhereInput> = {coming: {status: 'CONFIRMED'}, here: {status: 'CONFIRMED', arrived: {gt: 0}}, cancelled: {status: 'CANCELLED'}};
+
+/** An account's own tickets, for `/dashboard/my-bookings`: what is to come, the next one first, then what was or is off. */
+export async function ticketsOf(db: PrismaClient, userId: number): Promise<MyTicket[]> {
+  const now = new Date();
+  const next: Prisma.EventSignupWhereInput = {OR: [{status: 'CONFIRMED'}, {status: 'HELD', holdExpiresAt: {gt: now}}], event: {status: 'LIVE', endsAt: {gt: now}}};
+  const list = (where: Prisma.EventSignupWhereInput, dir: 'asc' | 'desc') =>
+    db.eventSignup.findMany({
+      where: {AND: [{userId}, where]},
+      select: {id: true, quantity: true, status: true, holdExpiresAt: true, kind: {select: {name: true}}, event: {select: {title: true, status: true, startsAt: true, endsAt: true, placeKind: true, placeValue: true}}},
+      orderBy: [{event: {startsAt: dir}}, {id: dir}],
+      take: L.mine,
+    });
+  const [coming, rest] = await Promise.all([list(next, 'asc'), list({AND: [REAL, {NOT: next}]}, 'desc')]);
+  const itemOf = async (s: (typeof coming)[number], upcoming: boolean): Promise<MyTicket> => ({
+    id: s.id,
+    path: await ticketPath(s.id),
+    title: s.event.title,
+    startsAt: s.event.startsAt.toISOString(),
+    endsAt: s.event.endsAt.toISOString(),
+    place: placeOf(s.event),
+    ticket: s.kind.name,
+    quantity: s.quantity,
+    status: s.event.status === 'CANCELLED' ? 'CANCELLED' : (s.status as SignUpStatus),
+    heldUntil: upcoming && s.status === 'HELD' ? s.holdExpiresAt!.toISOString() : null,
+    upcoming,
+  });
+  return Promise.all([...coming.map(s => itemOf(s, true)), ...rest.map(s => itemOf(s, false))]);
+}
 
 export async function peopleOf(db: PrismaClient, eventId: number, o: {show: PeopleFilter; search: string; before: number | null; full: boolean; take: number}): Promise<{items: EventPerson[]; next: number | null}> {
   const code = o.search ? readCode(o.search) : null;

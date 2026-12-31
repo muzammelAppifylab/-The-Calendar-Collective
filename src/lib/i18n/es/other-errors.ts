@@ -13,7 +13,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.one': 'Elige solo una hora.',
   'err.poll.again': 'Recarga la página y responde de nuevo.',
 
-  'err.rate.none': 'Esta visita no se puede valorar.',
+  'err.rate.none': 'Esta cita no se puede valorar.',
   'err.rate.max': 'Como máximo, {max} caracteres.',
   'err.rate.over': 'Ya no se puede cambiar. Gracias por contárnoslo.',
 

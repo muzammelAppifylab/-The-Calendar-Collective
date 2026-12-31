@@ -9,7 +9,7 @@ import {roleText, useMayGive} from '../role-queries';
 import {Button, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useForm, useToast} from '../ui';
 
 const RULES = {
-  email: [rules.required('Enter an email address.'), rules.maxLength(254)],
+  email: [rules.required('Enter an email address.'), rules.email(), rules.maxLength(254)],
   role: [rules.required('Choose a role for them.')],
 };
 
@@ -77,6 +77,7 @@ export function InviteUser({onClose}: {onClose: () => void}) {
       open
       onClose={onClose}
       dismissible={!create.isPending}
+      unsaved={link ? false : undefined}
       title="Invite a user"
       description="Choose their role and send them the link. You can give more roles later."
       onSubmit={event => {

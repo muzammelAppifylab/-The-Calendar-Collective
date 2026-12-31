@@ -53,6 +53,8 @@ export interface MembershipOffer {
 export interface MembershipService {
   slug: string;
   title: string;
+  /** Included so many times a month; left out: every time. */
+  visits?: number;
   texts?: OwnTexts;
 }
 
@@ -99,6 +101,8 @@ export interface MembershipCard {
   subscriptionId: string;
   name: string;
   state: 'open' | 'past_due' | 'ending' | 'over';
+  /** `open`, and still free: the first payment comes on `renewsAt`. */
+  trial?: true;
   renewsAt: string | null;
   endsAt: string | null;
   /** Theirs to book with. False (staff only): bought with their address, which no account has verified. */
@@ -110,11 +114,13 @@ export interface MembershipCard {
 }
 
 /** "Renews on 3 June.", in the dashboard. */
-export const membershipDate = (m: Pick<MembershipCard, 'state' | 'renewsAt' | 'endsAt'>, day: (iso: string) => string): string =>
+export const membershipDate = (m: Pick<MembershipCard, 'state' | 'trial' | 'renewsAt' | 'endsAt'>, day: (iso: string) => string): string =>
   m.state === 'over'
     ? `Ended${m.endsAt ? ` on ${day(m.endsAt)}` : ''}.`
     : m.state === 'ending' && m.endsAt
       ? `Ends on ${day(m.endsAt)} and doesn’t renew.`
+      : m.trial
+        ? `Free trial${m.renewsAt ? ` until ${day(m.renewsAt)}, paid after that` : ''}.`
       : m.renewsAt
         ? `${m.state === 'past_due' ? 'This billing period ends' : 'Renews'} on ${day(m.renewsAt)}.`
         : 'Open now.';
@@ -128,7 +134,7 @@ export interface ContactMemberships {
 
 /** `GET /site-api/member-booking/plans`: the memberships a service can name. */
 export interface MemberPlanChoices {
-  plans: (MemberPlan & {amountCents: number; currency: string; interval: 'month' | 'year'; /** "Every 3 months"; left out for one. */ intervalCount?: number})[];
+  plans: (MemberPlan & {amountCents: number; currency: string; interval: 'month' | 'year'; /** "Every 3 months"; left out for one. */ intervalCount?: number; /** Days free first; left out for none. */ trialDays?: number})[];
   /** Why they can't be read now, in words. */
   unavailable: string | null;
   /** Bookings are paid to the owner's own account, where no memberships are sold. */

@@ -58,6 +58,8 @@ import type {
 } from '../lib/booking';
 import type {AnalyticsReport} from '../lib/analytics';
 import type {CampaignReport} from '../lib/campaign-report';
+import type {CheckoutResult} from '../lib/checkout-session';
+import type {MyTicket} from '../lib/events';
 import type {PopularTimes} from '../lib/popular-times';
 import type {TextsToWrite} from '../lib/untranslated';
 import type {RatingReport} from '../lib/ratings';
@@ -142,6 +144,8 @@ export type ContactAutomationPayload = Pick<AutomationPayload, 'offsetMin' | 'ac
 
 /** What the dashboard sends to create or edit an appointment (`parseAppointment` on the server). */
 export interface AppointmentPayload extends LimitFields {
+  /** An edit of the whole form: the `updatedAt` of the copy it was made on. 409 `changed` when somebody saved it since. */
+  seen?: string;
   status: 'DRAFT' | 'LIVE';
   /** PUBLIC: on the host page and in search. UNLISTED: only people with the link. */
   visibility: 'PUBLIC' | 'UNLISTED';
@@ -272,6 +276,8 @@ export interface SchedulePayload {
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
   trips?: TripInput[];
+  /** An edit: the `updatedAt` of the copy it was made on. 409 `changed` when somebody saved it since. */
+  seen?: string;
 }
 
 /** What the dashboard sends to add or edit time off: instants with their zone (ISO 8601). */
@@ -389,7 +395,11 @@ export const bookingApi = {
   myCalendar: (range: {from: string; to: string; tz: string}) => read<{items: MyBooking[]; truncated: boolean}>(siteFetch(`${BASE}/bookings/mine${qs(range)}`)),
   /** A fresh link into the meeting, made when they press Join. */
   joinMyBooking: (id: number) => read<{url: string}>(siteFetch(`${BASE}/bookings/mine/${id}/join`)),
-  cancelMyBooking: (id: number, reason = '') => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/cancel`, json('POST', reason ? {reason} : {}))),
+  /** The payment they left: the same one again, or `paid` already. */
+  payMyBooking: (id: number) => read<{paid?: true; checkout?: CheckoutResult & {ref: number}}>(siteFetch(`${BASE}/bookings/mine/${id}/pay`, json('POST', {}))),
+  myTickets: () => read<{items: MyTicket[]}>(siteFetch(`${BASE}/events/mine`)),
+  /** `unpaidOnly`: a time not paid for yet is let go; refused when it was paid or confirmed meanwhile. */
+  cancelMyBooking: (id: number, reason = '', unpaidOnly = false) => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/cancel`, json('POST', {...(reason ? {reason} : {}), ...(unpaidOnly ? {unpaidOnly} : {})}))),
   moveMyBooking: (id: number, body: {start: string; timezone: string}) => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/reschedule`, json('POST', body))),
   /** The times my own booking can move to (its own time isn't in its way). */
   mySlots: (id: number, days: SlotDays) => read<SlotsAnswer>(siteFetch(`${BASE}/bookings/mine/${id}/slots${qs(days)}`)),
@@ -405,7 +415,7 @@ export const bookingApi = {
   /** Whom the list can be filtered by. */
   serviceHosts: () => read<{items: ServiceHost[]}>(siteFetch(`${BASE}/appointments/manage/hosts`)),
   appointment: (id: number) => read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage/${id}`)),
-  pausedServices: () => read<{services: number}>(siteFetch(`${BASE}/appointments/manage/paused`)),
+  pausedServices: () => read<{services: number; noHost: number}>(siteFetch(`${BASE}/appointments/manage/paused`)),
   createAppointment: (body: AppointmentPayload) =>
     read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage`, json('POST', body))),
   /** A draft copy of a service. `key`: one per copy wanted, the same on a retry. */
@@ -503,7 +513,9 @@ export const bookingApi = {
   unblockClient: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/blocked-clients/${id}`, {method: 'DELETE'})),
   /** Refunds owed, requests to answer and bookings whose host has left, each counted to 100 at most. */
   attention: () => read<BookingAttention>(siteFetch(`${BASE}/bookings/admin/attention`)),
-  leaving: (userId: number) => read<HostLeaving>(siteFetch(`${BASE}/bookings/admin/leaving/${userId}`)),
+  /** `without`: as if they had lost this role. */
+  leaving: (userId: number, without?: string) => read<HostLeaving>(siteFetch(`${BASE}/bookings/admin/leaving/${userId}${qs({without})}`)),
+  leavingRole: (slug: string) => read<HostLeaving>(siteFetch(`${BASE}/bookings/admin/leaving-role/${slug}`)),
   /** The client's right address: the confirmation goes there, with a new link. */
   correctEmail: (id: number, email: string) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/email`, json('PUT', {email}))),
   resendLink: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/resend`, json('POST', {}))),
@@ -717,6 +729,7 @@ export const bookingApi = {
   packages: () => read<{items: PackageAdmin[]}>(siteFetch(`${BASE}/packages/admin`)),
   packageServices: () => read<{items: {id: number; title: string}[]}>(siteFetch(`${BASE}/packages/admin/services`)),
   savePackage: (id: number | null, body: PackageInput) => read<{package: PackageAdmin}>(siteFetch(`${BASE}/packages/admin${id ? `/${id}` : ''}`, json('POST', body))),
+  deletePackage: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/packages/admin/${id}`, json('DELETE'))),
   packageBuyers: (id: number, before?: string) => read<{items: BoughtPackage[]; nextBefore: number | null}>(siteFetch(`${BASE}/packages/admin/${id}/bought${before ? `?before=${before}` : ''}`)),
   boughtPackage: (id: number) => read<BoughtDetail>(siteFetch(`${BASE}/packages/admin/bought/${id}`)),
   correctPackage: (id: number, body: {visits: number; reason: string}) => read<BoughtDetail>(siteFetch(`${BASE}/packages/admin/bought/${id}/correct`, json('POST', body))),

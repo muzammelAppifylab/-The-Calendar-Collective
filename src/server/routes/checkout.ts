@@ -3,9 +3,10 @@ import {bodyLimit} from 'hono/body-limit';
 import {createMiddleware} from 'hono/factory';
 import {validator} from 'hono/validator';
 
+import type {Bought} from '../../lib/sales';
 import type {Viewer} from '../../lib/types';
 import {cookieName, CSRF_COOKIE, readCookie} from '../../platform/auth/cookies';
-import {getDb} from '../../platform/db';
+import {getDb, type PrismaClient} from '../../platform/db';
 import {formCsrf, problem, requireAuth, withDb, withViewer} from '../../platform/guards';
 import {
   cancelMembership,
@@ -15,6 +16,7 @@ import {
   getCheckout,
   isSitePath,
   listGateways,
+  listPrices,
   membershipOf,
   type PaymentEventInfo,
 } from '../../platform/payments';
@@ -40,7 +42,9 @@ import {paymentHooks, recordMembership} from '../payments-hooks';
  *                                    through the hooks (the Preview gets no events). Anyone with the
  *                                    address reads the payment's status; `booking` is the booking it
  *                                    paid for, for the buyer who made it only: signed in, or a guest
- *                                    in the browser that booked (claims.ts); else null.
+ *                                    in the browser that booked (claims.ts); else null. `bought`: what an open one is
+ *                                    for when that is no booking (a package, a membership, a ticket), as it is sold.
+ *                                    `settled`: its booking is confirmed without it, so it is not to be paid any more.
  *   GET  /site-api/memberships/plans PUBLIC: the memberships on sale, for `/memberships/` ({ready, items})
  *   GET  /site-api/memberships       the signed-in member's memberships
  *   POST /site-api/memberships/:id/cancel   {atPeriodEnd?} cancel one of them
@@ -104,7 +108,7 @@ const checkoutBody = createMiddleware<{Variables: {input: CheckoutForm; form: bo
       fields.metadata = 'Notes are up to 20 short text pairs.';
     } else {
       // What a payment is for is written by our own routes only (payments-hooks.ts trusts it).
-      metadata = Object.fromEntries(pairs.filter(([key]) => key !== 'bookingId' && key !== 'saleId')) as Record<string, string>;
+      metadata = Object.fromEntries(pairs.filter(([key]) => key !== 'bookingId' && key !== 'saleId' && key !== 'noTrial')) as Record<string, string>;
     }
   }
   if (Object.keys(fields).length) {
@@ -192,7 +196,8 @@ export const checkoutRoutes = new Hono()
       quantity: input.quantity,
       successPath: input.successPath,
       cancelPath: input.cancelPath,
-      metadata: input.metadata,
+      // Kept with it: the checkout page says what is charged today.
+      metadata: input.noTrial ? {...input.metadata, noTrial: '1'} : input.metadata,
       ...(gateway ? {gateway} : {}),
       ...(input.noTrial ? {noTrial: true} : {}),
       ...(idempotencyKey ? {idempotencyKey} : {}),
@@ -264,10 +269,42 @@ export const checkoutRoutes = new Hono()
     const {viewer} = c.var;
     const buyer = {id: viewer.state === 'user' ? viewer.id : null, email: viewer.email, claimed: await claimedBooking(c)};
     const db = buyer.id || buyer.claimed ? getDb() : null;
-    const booking = db ? await paidBookingFor(db, {checkoutId: checkout.id}, buyer) : null;
+    let booking = db ? await paidBookingFor(db, {checkoutId: checkout.id}, buyer) : null;
+    // Its booking was confirmed another way meanwhile, and let go of this checkout (unpaid.ts): found by the number our own
+    // server wrote on it. Still open, it is not to be paid; paid all the same, its buyer reads that the money comes back.
+    const named = /^\d{1,9}$/.test(checkout.metadata?.bookingId ?? '') ? Number(checkout.metadata.bookingId) : null;
+    if (named && db && !booking) {
+      const other = await paidBookingFor(db, {id: named}, buyer);
+      if (other?.status === 'CONFIRMED') booking = other;
+    }
+    const reading = checkout.status === 'open' ? (db ?? getDb()) : null;
+    const settled = Boolean(named && reading && (await reading.booking.findFirst({where: {id: named, status: 'CONFIRMED'}, select: {id: true}})));
+    const bought = reading && !booking && !named ? await boughtWith(reading, c.req.url, checkout).catch(() => null) : null;
     c.header('Cache-Control', 'private, no-store');
-    return c.json({checkout: publicCheckout(checkout), booking});
+    return c.json({
+      checkout: {...publicCheckout(checkout), ...(settled ? {embedded: null} : {})},
+      booking,
+      ...(settled ? {settled: true as const} : {}),
+      ...(bought ? {bought} : {}),
+    });
   });
+
+/** What an open checkout that is for no booking pays for, in the words the site sells it with; null = it can't be told. */
+async function boughtWith(db: PrismaClient, requestUrl: string, checkout: Checkout): Promise<Bought | null> {
+  const [sale, packages, catalogue] = await Promise.all([
+    db.sale.findUnique({where: {checkoutId: checkout.id}, select: {title: true, package: {select: {visits: true}}}}),
+    db.package.findMany({where: {priceKey: checkout.price, onSale: true}, select: {name: true, visits: true}, take: 2}),
+    listPrices(requestUrl, {ttlSeconds: 60}).catch(() => null),
+  ]);
+  const price = catalogue?.ok ? catalogue.data.prices.find(p => p.key === checkout.price) : undefined;
+  // One started without the trial has it written on it. For a buyer who had the trial already, the platform starts none with it (409).
+  const trialDays = checkout.metadata?.noTrial ? 0 : (price?.trialDays ?? 0);
+  const renews = price && (price.interval === 'month' || price.interval === 'year') ? {every: price.interval, count: price.intervalCount || 1, amountCents: price.amountCents, trialDays} : null;
+  if (sale) return {title: sale.title, slots: sale.package?.visits ?? null, renews: null};
+  // A subscription's price is of one package only; else it is a membership, by its price's name.
+  const pack = renews && packages.length === 1 ? packages[0]! : null;
+  return pack ? {title: pack.name, slots: pack.visits, renews} : renews ? {title: price!.name, slots: null, renews} : null;
+}
 
 const memberSelect = {
   subscriptionId: true,

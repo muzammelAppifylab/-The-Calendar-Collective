@@ -204,7 +204,8 @@ export function NewBooking({open, onClose, person: from, waiting}: {open: boolea
   });
 
   const submit = form.submit(v => {
-    if (!start) return;
+    // The field says why already.
+    if (!start || Date.parse(start) <= Date.now()) return;
     if (chosen?.choose && joining.length < chosen.choose.min) return;
     if (callsClient && !v.phone.trim() && !onFile.phone) return form.setServerErrors({phone: 'Enter the client’s number: you call them for this one.'});
     setTimeError(undefined);
@@ -251,7 +252,7 @@ export function NewBooking({open, onClose, person: from, waiting}: {open: boolea
           </Button>
         </>
       }>
-      {services.error ? (
+      {services.isLoadingError ? (
         <ErrorNote error={services.error} />
       ) : !services.data ? (
         <LoadingBlock rows={4} />
@@ -497,6 +498,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
       onSubmit={event => {
         event.preventDefault();
         if (moving && !start) return setError('Choose a new time.');
+        if (moving && Date.parse(start) <= Date.now()) return setError('That time has passed. Choose a later one.');
         if (!moving && !newHost) return setError('Choose another host, or another time.');
         setError(undefined);
         move.mutate();
@@ -612,7 +614,15 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
             {error}
           </p>
         )}
-        <p className="muted">{b.invitee.email ? 'The client is emailed about the change.' : 'There is no email for this client: tell them yourself.'}</p>
+        <p className="muted">
+          {b.invitee.email
+            ? 'The client is emailed about the change.'
+            : !b.everybodyEmailed
+              ? 'There is no email for this client: tell them yourself.'
+              : moving
+                ? 'Everybody who can come is emailed the new time.'
+                : 'Nobody who comes is emailed about another host: tell them yourself.'}
+        </p>
         {move.error && !placeError && <ErrorNote error={move.error} />}
       </div>
     </Drawer>

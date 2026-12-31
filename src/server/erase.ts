@@ -17,7 +17,7 @@ import {enqueueFrom} from './effects';
  * Asked for from their contact, or from their row among the people of an event (`t<sign-up>`): somebody who only ever got a
  * ticket isn't in Contacts.
  *
- * Refused while they have a booking or an event's ticket still to come, a refund owed or prepaid visits left: all three need the person. Their ACCOUNT, if they
+ * Refused while they have a booking or an event's ticket still to come, a refund owed or prepaid slots left: all three need the person. Their ACCOUNT, if they
  * have one, is not ours to delete from here: they delete it themselves in `/account`.
  */
 export type EraseOutcome = {done: number} | {refused: 'upcoming' | 'refund_owed' | 'prepaid'} | null;

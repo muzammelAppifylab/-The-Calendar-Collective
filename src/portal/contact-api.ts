@@ -60,12 +60,14 @@ type NewsText = {subject: string; body: string};
 
 export const contactApi = {
   add: async (body: NewContact) => {
-    const answer = await siteFetch(BASE, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
-    if (answer.status === 409) {
+    const sent = siteFetch(BASE, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+    // No answer at all: `read` says it in words.
+    const answer = await sent.catch(() => null);
+    if (answer?.status === 409) {
       const there = (await answer.clone().json().catch(() => null)) as {message?: string; fields?: Record<string, string>; id?: string} | null;
       if (there?.id) throw new ContactExists(there.message ?? 'This person is already in your contacts.', there.fields ?? {}, there.id);
     }
-    return read<{id: string}>(Promise.resolve(answer));
+    return read<{id: string}>(sent);
   },
   card: (id: string) => get<ContactCard>(`/${id}/card`),
   edit: (id: string, body: CardPatch) => send<Done>('PATCH', `/${id}/card`, body),

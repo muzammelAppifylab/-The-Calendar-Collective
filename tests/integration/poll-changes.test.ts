@@ -195,7 +195,7 @@ describe.skipIf(!DATABASE_URL)('changing a meeting poll (integration, real Postg
       await db.userRole.create({data: {userId: await userId(email), roleId: made.id}});
       return browser;
     };
-    const planner = await role('planner@example.test', ['site:appointment:manage_own'], '203.0.113.4');
+    const planner = await role('planner@example.test', ['site:appointment:manage_own', 'site:booking:read_own'], '203.0.113.4');
     const client = await signedIn(app, 'client@example.test', undefined, '203.0.113.5');
     const theirs = await make({}, planner);
     const mine = await make();

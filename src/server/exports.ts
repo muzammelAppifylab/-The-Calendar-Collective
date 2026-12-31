@@ -2,7 +2,7 @@ import {Prisma} from '../generated/prisma/client';
 import {type BookingStatus, type LocationKind, maskPhone} from '../lib/booking';
 import {cleanUtm} from '../lib/booking-page';
 import {EXPORT_LIMITS as L, type ExportKind, type ExportState, type ExportStatus} from '../lib/exports';
-import {PAID_HOW_LABELS, type PaidHow} from '../lib/prices';
+import {PAID_HOW_LABELS, type PaidHow, paymentWords} from '../lib/prices';
 import {audit} from '../platform/auth';
 import {toDecimal} from '../platform/payment-providers';
 import {DontRetry, type JobInfo} from '../platform/background';
@@ -10,7 +10,7 @@ import type {PrismaClient} from '../platform/db';
 import {completeUpload, createUpload, deleteFile} from '../platform/files';
 import {SiteKeyMissing} from '../platform/api';
 import {formatMoney} from '../lib/format';
-import {dueText} from './booking-money';
+import {chargesOf, chargeState, dueText, paidOf} from './booking-money';
 import {baseUrl} from './booking-notices';
 import {CSV_BOM, type CsvCell, csvRow} from './csv';
 import {sellingCatalogue} from './payments/settings';
@@ -27,6 +27,7 @@ import {
   maskedAnswers,
   storedAnswers,
   userEmails,
+  answerLine,
 } from './booking-queries';
 import {codeText, type EventPerson} from '../lib/events';
 import {peopleOf} from './event-store';
@@ -264,7 +265,39 @@ const bookingHeader = (tz: string) => [
   'Included in a membership',
   'Rating',
   'What the client said',
+  'Payment',
+  'Paid',
+  'Refunded',
+  'Refund owed',
+  'Currency',
 ];
+
+/** Its money, in the Bookings screen's words, then as plain numbers to add up: what was paid, what went back, what still has to. */
+function moneyCells(b: ExportBooking, charges: Awaited<ReturnType<typeof chargesOf>>, prices: Map<string, string> | null): CsvCell[] {
+  const state = chargeState(b);
+  const part = b.partRefundMinor && b.partRefundCurrency ? {amountMinor: b.partRefundMinor, currency: b.partRefundCurrency} : null;
+  const paid = state || part ? paidOf(b, charges) : null;
+  const text = paymentWords(
+    {
+      status: b.status as BookingStatus,
+      priceKey: b.priceKey,
+      due: b.dueMinor === null || !b.dueCurrency ? null : {amountMinor: b.dueMinor, currency: b.dueCurrency, paidAt: b.duePaidAt?.toISOString() ?? null},
+      fromPackage: b.clientPackageId !== null,
+      fromMembership: b.membershipUseId !== null,
+      cancelReason: b.cancelReason,
+      needsRefund: b.needsRefund,
+      refundedAt: b.refundedAt?.toISOString() ?? null,
+      staffMade: b.createdById !== null,
+    },
+    key => prices?.get(key) ?? null,
+    paid,
+    formatMoney
+  );
+  const number = (m: {amountMinor: number; currency: string} | null) => (m ? toDecimal(m.amountMinor, m.currency) : '');
+  const left = paid && {...paid, amountMinor: Math.max(0, paid.amountMinor - (part?.currency === paid.currency ? part.amountMinor : 0))};
+  // An amount nobody can tell any more still says that there was a refund.
+  return [text, number(paid), state === 'refunded' ? number(paid) || 'Yes' : number(part), state === 'owed' ? (left && left.amountMinor > 0 ? number(left) : 'Yes') : '', (paid ?? part)?.currency ?? ''];
+}
 
 /** Then the owner's own fields, by name. The importer reads the names back (`src/lib/contact-import.ts`). */
 const contactHeader = (tz: string) => ['Name', 'Email', 'Phone', 'Booked as', 'Bookings', `Last booking (${tz})`, `Next booking (${tz})`, 'Company', 'Lists'];
@@ -276,7 +309,7 @@ const exportSelect = {...adminSelect, hostNote: true, utm: true, hostNoShowAt: t
 type ExportBooking = Prisma.BookingGetPayload<{select: typeof exportSelect}>;
 
 /**
- * The Bookings list, 1,000 rows a batch: TWO statements a batch (the bookings; their bookers' and hosts' names).
+ * The Bookings list, 1,000 rows a batch: a few statements a batch (the bookings; their bookers' and hosts' names; what was paid online).
  * Each row's appointment goes in `seen`.
  */
 async function* bookingBatches(db: PrismaClient, r: Row, who: Reach, limit: number, seen: Set<number>): AsyncGenerator<Batch> {
@@ -298,7 +331,10 @@ async function* bookingBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
       take,
     });
     if (!rows.length) return;
-    const users = await userEmails(db, [...rows.map(b => b.userId), ...rows.flatMap(b => b.hosts.map(h => h.hostId))], true);
+    const [users, charges] = await Promise.all([
+      userEmails(db, [...rows.map(b => b.userId), ...rows.flatMap(b => b.hosts.map(h => h.hostId))], true),
+      chargesOf(db, rows.flatMap(b => ((chargeState(b) || b.partRefundMinor) && b.checkoutId ? [b.checkoutId] : []))),
+    ]);
     for (const b of rows) seen.add(b.appointment.id);
     if (!prices && rows.some(b => b.priceKey)) {
       const catalogue = await sellingCatalogue(db, baseUrl()).catch(() => null);
@@ -313,7 +349,7 @@ async function* bookingBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
       const given = storedAnswers(b.answers);
       const answers = (full ? given : maskedAnswers(given))
         .filter(a => a.value !== '')
-        .map(a => `${a.label}: ${a.value}`)
+        .map(a => answerLine(a.label, a.value))
         .join('; ');
       return [
         b.id,
@@ -345,6 +381,7 @@ async function* bookingBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
         b.membershipUseId ? 'Yes' : '',
         b.rating?.stars ?? '',
         b.rating?.comment ?? '',
+        ...moneyCells(b, charges, prices),
       ];
     });
     left -= rows.length;

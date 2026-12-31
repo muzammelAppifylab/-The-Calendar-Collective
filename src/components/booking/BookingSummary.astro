@@ -126,7 +126,7 @@ const about = parseRich(a.description);
             <span class="visually-hidden">{t('word.seats')}</span>
           </dt>
           <dd>
-            {seats[0]}<span class="num">{a.capacity}</span>{seats[1]}
+            {seats[0]}{seats.length > 1 && <><span class="num">{a.capacity}</span>{seats[1]}</>}
           </dd>
         </div>
       )

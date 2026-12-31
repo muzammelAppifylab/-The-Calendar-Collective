@@ -58,4 +58,10 @@ const id = `buy-${price}-${Math.random().toString(36).slice(2, 8)}`;
     justify-items: start;
     gap: 0.25rem;
   }
+
+  /* No room kept under the button while there is nothing to say. */
+  .buy .form-status:empty {
+    min-height: 0;
+    margin-top: -0.25rem;
+  }
 </style>

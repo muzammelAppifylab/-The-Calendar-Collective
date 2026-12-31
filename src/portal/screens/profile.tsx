@@ -43,7 +43,7 @@ const RULES = {
     rules.required('Choose an address for your page.'),
     rules.minLength(L.hostSlug.min, SLUG_MESSAGE),
     rules.maxLength(L.hostSlug.max, SLUG_MESSAGE),
-    rules.pattern(SLUG_RE, SLUG_MESSAGE),
+    (value: string) => (!value.trim() || SLUG_RE.test(value.trim().toLowerCase()) ? null : SLUG_MESSAGE),
     (value: string) => (RESERVED_HOST_SLUGS.has(value.trim().toLowerCase()) ? 'That address is reserved. Choose another.' : null),
   ],
   headline: [rules.maxLength(L.headline, `A headline needs at most ${L.headline} characters.`)],
@@ -180,7 +180,7 @@ export function Profile() {
         title={hostId && saved ? `${saved.name || 'No name'}’s page` : 'Your page'}
         description="One public page with every appointment on it, to share as one link."
         actions={
-          saved?.slug && saved.pageOn ? (
+          saved?.slug && saved.pageOn && saved.canHost ? (
             <>
               {readOnly && <ReadOnlyBadge />}
               <Button variant="secondary" icon="copy" onClick={() => void copy(saved.slug!)}>
@@ -209,7 +209,7 @@ export function Profile() {
         </Toolbar>
       )}
 
-      {profile.error ? (
+      {profile.isLoadingError ? (
         <ErrorNote error={profile.error} title="The page could not load" />
       ) : profile.isPending || !saved ? (
         <Card>
@@ -221,6 +221,11 @@ export function Profile() {
             <ReadOnlyFields readOnly={readOnly}>
               <Card title="Page" description="Its address, and who can find it.">
                 <div className="form-stack">
+                  {!saved.canHost && (
+                    <Notice tone="warning" title="Nobody can open this page">
+                      {hostId ? 'This person has' : 'You have'} no role that lets {hostId ? 'them' : 'you'} host, so clients can’t book {hostId ? 'them' : 'you'}. An admin can give {hostId ? 'them' : 'you'} the Host role in Users.
+                    </Notice>
+                  )}
                   {!saved.slug && (
                     <Notice tone="info" title="No page yet">
                       {readOnly ? 'This host has no public page yet.' : 'Check the address, then press “Create page”: it goes up at once.'}

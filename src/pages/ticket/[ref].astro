@@ -49,8 +49,9 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
 const language = pageLanguage(Astro.request, own, ticket?.language, ['comma', 'form', 'book.opening', 'pay', 'sale', 'event']);
 const {t} = language;
 const money = (m: Money) => formatMoney(m.amountMinor, m.currency, dateTag(t));
+const count = ticket?.quantity ?? 1;
 const LOST: Record<LostReason, string> = {
-  expired: t('ticket.expired'),
+  expired: t('ticket.expired', {count}),
   left: t('ticket.left'),
   full: t('ticket.full'),
   refunded: t('ticket.refunded'),
@@ -63,9 +64,9 @@ const mine = ticket?.status === 'CONFIRMED' && !event!.cancelled;
 const lost = ticket && !held && !mine ? (event!.cancelled ? 'event' : (ticket.reason ?? 'staff')) : null;
 /** They came back from a payment nobody confirmed yet; also when their seats ran out meanwhile. */
 const paidWait = ticket?.payment?.status === 'open' && (held || lost === 'expired');
-const title = !ticket ? t(missing ? 'page.badLink' : 'page.unavailable') : t(held ? 'ticket.pay' : paidWait ? 'ticket.wait' : lost ? (lost === 'event' ? 'ticket.off' : 'ticket.invalid') : event!.over ? 'ticket.thanks' : 'ticket.coming');
+const title = !ticket ? t(missing ? 'page.badLink' : 'page.unavailable') : held ? t('ticket.pay', {count}) : t(paidWait ? 'ticket.wait' : lost ? (lost === 'event' ? 'ticket.off' : 'ticket.invalid') : event!.over ? 'ticket.thanks' : 'ticket.coming');
 const again = lost && lost !== 'event' && !event!.over;
-const keep = cut(t('ticket.keep', {count: ticket?.quantity ?? 1, time: SLOT}));
+const keep = cut(t('ticket.keep', {count, time: SLOT}));
 ---
 
 <Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} accent={own?.bookingAccent} language={language}>
@@ -78,7 +79,7 @@ const keep = cut(t('ticket.keep', {count: ticket?.quantity ?? 1, time: SLOT}));
       {lost && !paidWait && <p class="lede" role="status">{LOST[lost]}</p>}
       {paidWait && (
         <p class="notice" role="status" data-pay-waiting={`/site-api/events/by-link/${ref}/status?checkout=${encodeURIComponent(checkout)}`}>
-          {t('ticket.paid')}{lost && ` ${t('ticket.unpaid')}`}
+          {t('ticket.paid')}{lost && ` ${t('ticket.unpaid', {count})}`}
         </p>
       )}
 
@@ -156,12 +157,12 @@ const keep = cut(t('ticket.keep', {count: ticket?.quantity ?? 1, time: SLOT}));
         ticket?.canLeave && (
           <>
             <p class="notice notice-error" role="alert" data-leave-error hidden />
-            <p><button class="button button-ghost" type="button" data-ask-leave>{t(held ? 'ticket.dontWant' : 'ticket.cant')}</button></p>
+            <p><button class="button button-ghost" type="button" data-ask-leave>{held ? t('ticket.dontWant', {count}) : t('ticket.cant')}</button></p>
             <div class="notice" data-sure hidden>
-              <p>{t(held ? 'ticket.askSeats' : 'ticket.askBack')}</p>
+              <p>{held ? t('ticket.askSeats', {count}) : t('ticket.askBack')}</p>
               <p class="ev-add">
-                <button class="button" type="button" data-stay>{t(held ? 'ticket.keepSeats' : 'ticket.keepIt')}</button>
-                <button class="button button-secondary" type="button" data-leave>{t(held ? 'ticket.letGo' : 'ticket.giveBack')}</button>
+                <button class="button" type="button" data-stay>{held ? t('ticket.keepSeats', {count}) : t('ticket.keepIt')}</button>
+                <button class="button button-secondary" type="button" data-leave>{held ? t('ticket.letGo', {count}) : t('ticket.giveBack')}</button>
               </p>
             </div>
           </>

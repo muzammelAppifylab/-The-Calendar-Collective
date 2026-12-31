@@ -234,7 +234,7 @@ describe.skipIf(!DATABASE_URL)('languages for clients, besides bookings (integra
     await runEffectsJob(db, {});
     expect(mail('maria').map(m => m.subject)).toEqual(['¿Qué tal fue Yoga?']);
     const [asked] = mail('maria');
-    expect(asked!.text).toContain('Valora tu visita');
+    expect(asked!.text).toContain('Valora tu cita');
     expect(asked!.text).not.toMatch(ENGLISH);
     const ref = /\/rate\/([^/\s]+)/.exec(asked!.text!)![1]!;
     await db.booking.update({where: {id}, data: {startsAt: new Date(Date.now() - 7_200_000), endsAt: new Date(Date.now() - 3_600_000)}});

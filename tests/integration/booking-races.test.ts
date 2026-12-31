@@ -8,7 +8,7 @@ import {runBookingCleanup} from '../../src/server/booking-notices';
 import {confirmPaidBooking, paymentHooks} from '../../src/server/payments-hooks';
 import {LOCK_WAIT} from '../../src/server/routes/bookings';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, letHost, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /**
  * Races between the paths that change a booking at the same moment: the cleanup against a late payment,
@@ -109,6 +109,7 @@ describe.skipIf(!DATABASE_URL)('booking races (integration, real Postgres)', () 
   it('round robin: everyone booking different free times at once gets one (no "just taken")', async () => {
     await db.user.createMany({data: [1, 2, 3].map(n => ({email: `p${n}@example.test`, passwordHash: 'x', name: `Pool ${n}`}))});
     const pool = await Promise.all([1, 2, 3].map(n => userId(`p${n}@example.test`)));
+    await letHost(...pool);
     expect((await admin.post('/site-api/appointments/manage', appointment({assignment: 'ROUND_ROBIN', hosts: pool.map(u => ({userId: u}))}))).status).toBe(201);
     const answers = await Promise.all(
       Array.from({length: 12}, (_, i) =>

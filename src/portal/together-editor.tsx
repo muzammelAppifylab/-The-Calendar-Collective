@@ -12,7 +12,7 @@ export function notTogether(v: {paid: boolean; group: boolean; approval: boolean
   return null;
 }
 
-/** "Clients may repeat it": how many visits at once ('' = one at a time). */
+/** "Clients may repeat it": how many bookings at once ('' = one at a time). */
 export function RepeatField({value, onChange, why, windowDays, weekdays, maxUpcoming, error}: {value: string; onChange: (value: string) => void; why: string | null; windowDays: number | null; weekdays?: boolean; maxUpcoming: number | null; error?: string}) {
   const max = Number(value);
   /** Dates past the booking window can't be booked: say so before a client finds out. */
@@ -24,7 +24,7 @@ export function RepeatField({value, onChange, why, windowDays, weekdays, maxUpco
       : [
           'Every week, every 2 weeks or every month, on dates they see before booking. They get one confirmation with all of them.',
           maxUpcoming && maxUpcoming < max ? `“Upcoming bookings per client” stops them at ${maxUpcoming}.` : '',
-          weeks !== null && weeks < max ? `People can book ${windowDays} ${weekdays ? 'weekdays' : 'days'} ahead, so at most ${weeks} weekly visits fit. Raise that under “Time rules” for more.` : '',
+          weeks !== null && weeks < max ? `People can book ${windowDays} ${weekdays ? 'weekdays' : 'days'} ahead, so at most ${weeks} weekly bookings fit. Raise that under “Time rules” for more.` : '',
         ]
           .filter(Boolean)
           .join(' ');
@@ -35,7 +35,7 @@ export function RepeatField({value, onChange, why, windowDays, weekdays, maxUpco
         value={value}
         disabled={why !== null && !value}
         onChange={event => onChange(event.target.value)}
-        options={[{value: '', label: 'No, one visit at a time'}, ...Array.from({length: SERIES_LIMITS.max - SERIES_LIMITS.min + 1}, (_, i) => ({value: String(SERIES_LIMITS.min + i), label: `Up to ${SERIES_LIMITS.min + i} visits at once`}))]}
+        options={[{value: '', label: 'No, one booking at a time'}, ...Array.from({length: SERIES_LIMITS.max - SERIES_LIMITS.min + 1}, (_, i) => ({value: String(SERIES_LIMITS.min + i), label: `Up to ${SERIES_LIMITS.min + i} bookings at once`}))]}
       />
     </Field>
   );

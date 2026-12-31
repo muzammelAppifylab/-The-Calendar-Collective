@@ -20,6 +20,8 @@ export function MoveMyBooking({booking: b, onClose, onMoved}: {booking: MyBookin
     mutationFn: () => bookingApi.moveMyBooking(b.id, {start, timezone: browserTimeZone()}),
     onSuccess: () => {
       void queryClient.invalidateQueries({queryKey: ['my-bookings']});
+      void queryClient.invalidateQueries({queryKey: ['my-packages']});
+      void queryClient.invalidateQueries({queryKey: ['my-memberships']});
       void queryClient.invalidateQueries({queryKey: ['bookings', 'slots']});
       toast.success(`Moved ${b.appointment.title} to ${formatWhen(start)}.`);
       onMoved?.(start);

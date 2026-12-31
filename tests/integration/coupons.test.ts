@@ -4,7 +4,7 @@ import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {runBookingCleanup} from '../../src/server/booking-notices';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, letHost, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
 import {failPlatform, money, payPlatform, payStripe, resetMoney, useStripe} from './support/money';
 
 /** Coupons (C40): a code opens a hidden cheaper price; the database counts the uses. */
@@ -95,6 +95,7 @@ describe.skipIf(!DATABASE_URL)('coupons (integration, real Postgres)', () => {
       await signedIn(app, `host${n}@example.test`, undefined, `203.0.113.${20 + n}`);
       hosts.push((await db.user.findFirstOrThrow({where: {email: `host${n}@example.test`}, select: {id: true}})).id);
     }
+    await letHost(...hosts);
     const id = await make();
     await db.appointment.update({where: {id}, data: {assignment: 'ROUND_ROBIN', hostId: null, pool: {create: hosts.map(userId => ({userId}))}}});
     await guestsMayPay();

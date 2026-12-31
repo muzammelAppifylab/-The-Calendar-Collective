@@ -1,11 +1,11 @@
-import {useMutation, useQueryClient} from '@tanstack/react-query';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 import {useState} from 'react';
 
-import {api, read} from '../api';
+import {api, ApiError, read} from '../api';
 import {INVITE_KEY} from '../../lib/invite';
 import {useMe} from '../shared';
-import {Button, buttonClass, Card, EmptyState, Notice} from '../ui';
+import {Button, buttonClass, Card, EmptyState, LoadingBlock, Notice} from '../ui';
 
 /**
  * The token, from the link; or kept in this tab by the sign-in prompt (`src/pages/dashboard/[...path].astro`), because
@@ -49,6 +49,14 @@ export function Invite() {
       await queryClient.invalidateQueries();
     },
   });
+  // Withdrawn, over or somebody else's: said at once, not after the button. Any other failure leaves the button to say it.
+  const check = useQuery({
+    queryKey: ['invite', token],
+    queryFn: () => read<{ok: true}>(api['role-access'].invites.check.$post({json: {token}})),
+    enabled: Boolean(token) && !accept.isPending && !accept.isSuccess,
+    staleTime: Infinity,
+  });
+  const gone = check.error instanceof ApiError && (check.error.status === 404 || check.error.status === 422) ? check.error : null;
 
   return (
     <div className="app-page app-page-narrow">
@@ -68,6 +76,12 @@ export function Invite() {
           <Notice title="Open your invitation link again">
             You are signed in now. Open the link you were sent once more to accept it. If it doesn’t work, ask for a new one.
           </Notice>
+        ) : gone ? (
+          <Notice tone="danger" title="This invitation can’t be used">
+            {gone.message} {viewer?.email && `You are signed in as ${viewer.email}. `}Ask whoever invited you for a new one.
+          </Notice>
+        ) : check.isLoading ? (
+          <LoadingBlock rows={2} />
         ) : (
           <div className="form-stack">
             <p>

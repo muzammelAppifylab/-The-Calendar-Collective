@@ -1,6 +1,7 @@
 import {Link} from '@tanstack/react-router';
 import type {ReactNode} from 'react';
 
+import {Button} from './button';
 import {Icon, type IconName} from './icon';
 
 /**
@@ -102,6 +103,7 @@ export function Stat({
   hint,
   trend,
   to,
+  search,
   children,
 }: {
   label: ReactNode;
@@ -112,6 +114,8 @@ export function Stat({
   trend?: {label: string; direction: 'up' | 'down'; good?: boolean};
   /** A portal path: the whole tile links there. */
   to?: string;
+  /** What its address carries, like `{view: 'calendar'}`. */
+  search?: Record<string, string>;
   /** A small chart under the number (`<Sparkline>`). */
   children?: ReactNode;
 }) {
@@ -141,7 +145,7 @@ export function Stat({
     </>
   );
   return to ? (
-    <Link className="stat stat-link" to={to}>
+    <Link className="stat stat-link" to={to} search={search as never}>
       {body}
     </Link>
   ) : (
@@ -321,6 +325,22 @@ export function ErrorNote({error, title}: {error: Error; title?: ReactNode}) {
   return (
     <Notice tone="danger" title={title}>
       {error.message}
+    </Notice>
+  );
+}
+
+/** A save refused because somebody else saved it meanwhile. What was typed stays until they load the newest. */
+export function NotNewest({error, pending, onLoad}: {error: Error; pending: boolean; onLoad: () => void}) {
+  return (
+    <Notice
+      tone="danger"
+      title="Not saved"
+      action={
+        <Button variant="secondary" size="sm" icon="refresh" pending={pending} pendingLabel="Loading…" onClick={onLoad}>
+          Load the newest
+        </Button>
+      }>
+      {error.message} What you typed here goes then, so copy what you want to keep.
     </Notice>
   );
 }

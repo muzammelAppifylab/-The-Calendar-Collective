@@ -236,6 +236,63 @@ describe.skipIf(!DATABASE_URL)('schedules and time off (integration, real Postgr
     expect(await db.weeklyHours.count({where: {appointmentId: id}})).toBe(7);
   });
 
+  it('the default deleted while others are saved: nobody waits for ever, and one default is left', async () => {
+    for (let round = 0; round < 5; round++) {
+      const made: number[] = [];
+      for (const name of ['A', 'B', 'C']) made.push(((await host.post('/site-api/schedules', schedule({name: `${name}${round}`}))).json.schedule as {id: number}).id);
+      const last = made[2]!;
+      expect((await host.request('PATCH', `/site-api/schedules/${last}`, {isDefault: true})).status).toBe(200);
+      const answers = await Promise.all([host.delete(`/site-api/schedules/${last}`), ...made.slice(0, 2).map(id => host.request('PATCH', `/site-api/schedules/${id}`, {timezone: 'UTC', isDefault: true}))]);
+      expect(answers[0]!.status).toBe(200);
+      // 409: the other one took the default in the same moment. Never a 500, a deadlock.
+      for (const saved of answers.slice(1)) expect([200, 409]).toContain(saved.status);
+      expect(await db.availabilitySchedule.count({where: {isDefault: true}})).toBe(1);
+    }
+  });
+
+  it('one host never has two schedules of the same name; another host may', async () => {
+    const usual = (await host.post('/site-api/schedules', schedule({name: 'Usual'}))).json.schedule as {id: number};
+    const again = await host.post('/site-api/schedules', schedule({name: ' usual '}));
+    expect([again.status, again.json.fields]).toEqual([422, {name: expect.any(String)}]);
+    const second = (await host.post('/site-api/schedules', schedule({name: 'Second'}))).json.schedule as {id: number};
+    expect((await host.request('PATCH', `/site-api/schedules/${second.id}`, {name: 'USUAL'})).status).toBe(422);
+    expect((await host.request('PATCH', `/site-api/schedules/${usual.id}`, {name: 'USUAL'})).status).toBe(200);
+    expect((await other.post('/site-api/schedules', schedule({name: 'Usual'}))).status).toBe(201);
+  });
+
+  it('a save made on an older copy is refused, whatever of it changed since; without `seen` nothing is checked', async () => {
+    type Read = {id: number; updatedAt: string; dateOverrides: {date: string}[]; trips: unknown[]};
+    const {id} = (await host.post('/site-api/schedules', schedule())).json.schedule as Read;
+    const read = async () => (await host.get(`/site-api/schedules/${id}`)).json.schedule as Read;
+    const patch = (body: object) => host.request('PATCH', `/site-api/schedules/${id}`, body);
+    const closed = (days: number) => ({date: addDays(today(), days), closed: true});
+    const changes: [string, () => Promise<{status: number}>][] = [
+      ['hours', () => patch({weeklyHours: allWeek('10:00', '12:00')})],
+      ['dates', () => patch({dateOverrides: [closed(20)]})],
+      ['trips', () => patch({trips: [{from: addDays(today(), 5), until: addDays(today(), 6), timezone: 'Asia/Dhaka'}]})],
+      ['holidays', () => host.post(`/site-api/schedules/${id}/holidays`, {dates: [addDays(today(), 30)]})],
+    ];
+    for (const [what, change] of changes) {
+      const seen = (await read()).updatedAt;
+      expect((await change()).status, what).toBe(200);
+      const now = await read();
+      const stale = await patch({name: 'Older copy', dateOverrides: [], seen});
+      expect([what, stale.status, stale.json.error]).toEqual([what, 409, 'changed']);
+      expect(await read()).toEqual(now);
+    }
+    // Two at once on the same copy: one is kept, the other is told.
+    const {updatedAt: seen} = await read();
+    const both = await Promise.all([patch({dateOverrides: [closed(40)], seen}), patch({dateOverrides: [closed(41)], seen})]);
+    expect(both.map(r => r.status).sort()).toEqual([200, 409]);
+    // One after the other, each on what the last one answered.
+    const mine = both.find(r => r.status === 200)!.json.schedule as Read;
+    const next = await patch({name: 'Again', seen: mine.updatedAt});
+    expect(next.status).toBe(200);
+    expect((await patch({name: 'And again', seen: (next.json.schedule as Read).updatedAt})).status).toBe(200);
+    // An API client, or a page from before.
+    expect((await patch({name: 'Unchecked'})).status).toBe(200);
+  });
+
   it('checks input: bad hours, zones and times are 422; the time off read and check use the GiST index', async () => {
     expect((await host.post('/site-api/schedules', schedule({name: ''}))).status).toBe(422);
     expect((await host.post('/site-api/schedules', schedule({timezone: 'Mars/Base'}))).status).toBe(422);

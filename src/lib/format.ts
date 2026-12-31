@@ -19,7 +19,8 @@ export function formatDate(value: string | null, locale = 'en-GB'): string {
 /** "$19.99" from minor units (1999, "USD"); a currency without cents (JPY) is not divided. */
 export function formatMoney(amountCents: number, currency: string, locale = 'en-US'): string {
   try {
-    const format = new Intl.NumberFormat(locale, {style: 'currency', currency});
+    // British dates, but one way to write money: "$30.00", never "US$30.00" on one page and "$30.00" on the next.
+    const format = new Intl.NumberFormat(locale === 'en-GB' ? 'en-US' : locale, {style: 'currency', currency});
     const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
     return format.format(amountCents / 10 ** digits);
   } catch {

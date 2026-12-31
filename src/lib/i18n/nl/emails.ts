@@ -2,7 +2,12 @@ import type {emails as source} from '../en/emails';
 import type {Same} from '../translate';
 
 export const emails: Same<typeof source> = {
-  'mail.open': 'Openen',
+  'mail.open.change': 'Wijzigen of annuleren',
+  'mail.open.booking': 'Uw boeking bekijken',
+  'mail.open.request': 'Uw aanvraag bekijken',
+  'mail.open.pay': 'Betaling afronden',
+  'mail.open.wait': 'Uw plek bekijken',
+  'mail.open.meeting': 'Afspraak bekijken',
   'mail.hi': 'Beste {name},',
   'mail.hiThere': 'Goedendag,',
   'mail.hello': 'Goedendag,',
@@ -21,6 +26,7 @@ export const emails: Same<typeof source> = {
   'mail.map': 'Openen in kaarten: {link}',
   'mail.whereAsk': 'Waar: op locatie (uw {@host} laat u weten waar).',
   'mail.callHost': 'Telefoon: bel uw {@host} op {number}.',
+  'mail.callLater': 'Telefoon: u belt uw {@host}. U krijgt het nummer zodra de afspraak bevestigd is.',
   'mail.hostCallsOn': 'Telefoon: uw {@host} belt u op uw nummer dat eindigt op {digits}.',
   'mail.hostCalls': 'Telefoon: uw {@host} belt u.',
   'mail.join': 'Deelnemen: {link}',
@@ -65,6 +71,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled': 'Uw boeking voor {title} op {when} is geannuleerd.',
   'mail.cancelledByHost': 'Uw {@host} heeft uw boeking voor {title} op {when} geannuleerd.',
   'mail.refund': 'U krijgt uw betaling terug.',
+  'mail.slotBack': 'Uw beurt gaat terug naar uw pakket.',
   'mail.fileCancels': 'Hebt u de boeking in uw agenda gezet? Het agendabestand in uw bevestigingsmail annuleert die nu.',
   'mail.tellGuests': 'We mailen uw {@guests} niet: geef het zelf aan hen door.',
   'mail.tellGuestsFile': 'We mailen uw {@guests} niet: geef het zelf aan hen door. Hun agendabestanden zijn ook bijgewerkt.',
@@ -77,7 +84,8 @@ export const emails: Same<typeof source> = {
   'mail.fileMovedChange': 'In het agendabestand in uw bevestigingsmail staat nu de nieuwe tijd. Wilt u die nog eens wijzigen? Gebruik dan de link in uw bevestigingsmail.',
 
   'mail.missed.subject': 'We hebben u gemist: {title}',
-  'mail.missed': 'Er is genoteerd dat u niet aanwezig was bij {title} op {when}.',
+  'mail.missed': 'We hebben u gemist bij {title} op {when}.',
+  'mail.missed.again': 'Kwam er iets tussen? U kunt altijd opnieuw boeken.',
   'mail.mistake.subject': 'Onze fout: {title}',
   'mail.mistake': 'We schreven u dat u {title} op {when} hebt gemist. Dat was onze fout en die is hersteld. U hoeft niets te doen.',
 
@@ -122,6 +130,7 @@ export const emails: Same<typeof source> = {
   'mail.set.confirmed': {one: 'Uw boeking is bevestigd.', other: 'Uw {count} boekingen zijn bevestigd.'},
   'mail.set.confirmedOf': {one: 'Uw boeking voor {title} is bevestigd.', other: 'Uw {count} boekingen voor {title} zijn bevestigd.'},
   'mail.set.link': 'Via de link in deze e-mail ziet u ze allemaal: wijzig er een, of annuleer alle overgebleven boekingen.',
+  'mail.set.linkOnly': 'Via de link in deze e-mail ziet u ze allemaal.',
   'mail.set.calendar': 'Allemaal aan uw agenda toevoegen (Apple, Outlook)',
   'mail.set.cancelled.subject': {one: 'Geannuleerd: {count} boeking', other: 'Geannuleerd: {count} boekingen'},
   'mail.set.cancelled': {one: 'Uw boeking is geannuleerd.', other: 'Uw {count} boekingen zijn geannuleerd.'},

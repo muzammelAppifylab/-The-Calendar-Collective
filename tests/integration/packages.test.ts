@@ -2,6 +2,8 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
 import {app} from '../../src/server/app';
+import {moneyLine} from '../../src/server/booking-money';
+import {english} from '../../src/server/client-language';
 import {addDays} from '../../src/server/slots';
 import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 import {money, payPlatform, payStripe, refundPlatform, resetMoney, useStripe} from './support/money';
@@ -126,6 +128,8 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(await lastBooking()).toMatchObject({status: 'CONFIRMED', priceKey: null, checkoutId: null, clientPackageId: pack});
     expect(await left(pack)).toBe(2);
     expect(emails.find(e => e.subject?.startsWith('Confirmed: Massage'))?.text).toContain('Booked with 1 slot from your package.');
+    // Its host reads whose package it is.
+    expect((await moneyLine(db, {checkoutId: null, clientPackageId: pack, membershipUseId: null, dueMinor: null, dueCurrency: null, duePaidAt: null, priceKey: null}))?.(english, true)).toBe('Booked with 1 slot from their package.');
     // Pressed again with the same key: the same booking, one slot.
     const same = {'idempotency-key': `test-${crypto.randomUUID()}`};
     const twice = await Promise.all([1, 2].map(() => member.request('POST', '/site-api/bookings', {appointment: 'massage', start: slot(14), timezone: 'UTC', answers: {}, package: pack}, same)));
@@ -212,6 +216,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     const first = await lastBooking();
     await Promise.all([1, 2].map(() => member.post(`/site-api/bookings/mine/${first.id}/cancel`, {})));
     expect(await left(pack)).toBe(3);
+    expect(emails.find(e => e.subject?.startsWith('Cancelled: Massage') && e.text?.includes('Your booking'))?.text).toContain('Your slot goes back to your package.');
     // No money is owed for it.
     expect(await db.booking.findUniqueOrThrow({where: {id: first.id}, select: {status: true, needsRefund: true}})).toEqual({status: 'CANCELLED', needsRefund: false});
     await book(pack, {start: slot(12)});
@@ -317,6 +322,42 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect((await owner.post('/site-api/packages/admin', body({serviceIds: [999_999]}))).json.fields).toHaveProperty('serviceIds');
   });
 
+  it('one that was never sold can be deleted; one that was, or is being paid for, stays', async () => {
+    const remove = (id: number, by = owner) => by.request('DELETE', `/site-api/packages/admin/${id}`);
+    const id = await make();
+    const page = async () => ((await member.get('/site-api/appointments/massage')).json.appointment as {packages: boolean}).packages;
+    const menu = async () => (await member.get('/site-api/site/menu')).json.packages;
+    expect([await page(), await menu()]).toEqual([true, true]);
+    expect([(await remove(id, new Browser(app, '198.51.100.9'))).status, (await remove(id, member)).status]).toEqual([401, 403]);
+    const gone = await remove(id);
+    expect([gone.status, gone.json]).toEqual([200, {ok: true}]);
+    expect([await page(), await menu(), (await member.get('/site-api/packages')).json.items, await db.packageService.count()]).toEqual([false, false, [], 0]);
+    expect(await db.auditEvent.findMany({where: {action: 'package_deleted'}, select: {targetType: true, targetId: true, meta: true}})).toEqual([{targetType: 'package', targetId: String(id), meta: {name: '3 massages'}}]);
+    expect([(await remove(id)).status, (await remove(999_999)).status]).toEqual([404, 404]);
+    // Not paid yet, then paid.
+    const sold = await make();
+    const checkout = ((await buy(sold)).json.checkout as {id: string}).id;
+    const refused = await remove(sold);
+    expect([refused.status, refused.json]).toEqual([409, {error: 'package_sold', message: 'It was sold before, so it can’t be deleted. Take it off sale instead.'}]);
+    await payPlatform(checkout);
+    expect((await remove(sold)).status).toBe(409);
+    // Subscribed a moment ago: the slots are still to come.
+    const monthly = await make({priceKey: 'four-month'});
+    // A subscriber at the checkout can't be seen: off sale first, and then two days.
+    const waits = {status: 409, json: {error: 'package_waits', message: expect.stringContaining('off sale')}};
+    const aged = () => db.$executeRaw`UPDATE "packages" SET "updated_at" = now() - interval '49 hours' WHERE "id" = ${monthly}`;
+    await aged();
+    expect(await remove(monthly)).toMatchObject(waits);
+    expect((await owner.post(`/site-api/packages/admin/${monthly}`, body({priceKey: 'four-month', onSale: false}))).status).toBe(200);
+    expect(await remove(monthly)).toMatchObject(waits);
+    await aged();
+    expect((await remove(monthly)).status).toBe(200);
+    const subscribed = await make({priceKey: 'four-month'});
+    await db.membership.create({data: {subscriptionId: 'sub_1', priceKey: 'four-month', status: 'active', email: 'member@example.test'}});
+    expect(await remove(subscribed)).toMatchObject({status: 409, json: {error: 'package_sold'}});
+    expect(await db.package.count()).toBe(2);
+  });
+
   it('erasing the client: not while slots are left; after that nothing names them', async () => {
     const pack = await bought({visits: 1});
     await book(pack);
@@ -350,6 +391,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(JSON.stringify((await viewer.get(`/site-api/packages/admin/bought/${pack}`)).json)).not.toContain('member@example.test');
     expect((await detail(pack)).bought.client.email).toBe('member@example.test');
     for (const [path, sent] of [['', body()], [`/${packageId}`, body()], [`/bought/${pack}/correct`, {visits: 1, reason: 'x'}]] as const) expect((await viewer.post(`/site-api/packages/admin${path}`, sent)).status, path).toBe(403);
+    expect((await viewer.request('DELETE', `/site-api/packages/admin/${packageId}`)).status).toBe(403);
     expect((await owner.get('/site-api/packages/admin/999999/bought')).status).toBe(404);
     expect((await owner.get('/site-api/packages/admin/bought/999999')).status).toBe(404);
     expect((await owner.post('/site-api/packages/admin/bought/999999/correct', {visits: 1, reason: 'x'})).status).toBe(404);

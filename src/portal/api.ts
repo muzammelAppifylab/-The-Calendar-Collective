@@ -1,5 +1,6 @@
 import {hc} from 'hono/client';
 
+import {NO_ANSWER} from '../lib/form';
 import {siteFetch} from '../platform/browser';
 import type {AppType} from '../server/app';
 
@@ -26,7 +27,10 @@ export class ApiError extends Error {
 
 /** The JSON body of a Site API response, or an `ApiError` carrying its message. */
 export async function read<T>(response: Promise<Response>): Promise<T> {
-  const res = await response;
+  // Offline, or the site is down: the browser's own words ("Failed to fetch") say nothing. No `ApiError`: nobody knows whether it was done.
+  const res = await response.catch((error: unknown) => {
+    throw error instanceof TypeError ? new Error(NO_ANSWER) : error;
+  });
   const body = (await res.json().catch(() => null)) as
     | (T & {error?: string; message?: string; fields?: Record<string, string>})
     | null;

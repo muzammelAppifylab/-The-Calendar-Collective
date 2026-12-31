@@ -61,6 +61,18 @@ export const visitsBack = (source: Prisma.Sql, byHost = false): Prisma.Sql => Pr
       RETURNING p."id"
     ),${memberVisitsBack(source, byHost)}`;
 
+/** Cancelled: its slot went back to their package, and can be used there (of a month that is over it can't; into the next month it can). */
+export async function slotIsBack(db: Pick<PrismaClient, '$queryRaw'>, booking: {id: number; clientPackageId: number | null; cancelledAt: Date | null}): Promise<boolean> {
+  if (!booking.clientPackageId) return false;
+  const rows = await db.$queryRaw<{id: number}[]>`
+    SELECT e."id" FROM "package_entries" e JOIN "client_packages" c ON c."id" = e."client_package_id"
+    WHERE e."booking_id" = ${booking.id} AND e."kind" = 'BACK' AND c."refunded_at" IS NULL
+      AND (c."expires_at" IS NULL OR c."expires_at" > ${booking.cancelledAt ?? new Date()}::timestamptz OR e."note" = ${NEXT_MONTH})
+      AND (c."membership_id" IS NULL OR EXISTS (SELECT 1 FROM "memberships" m WHERE m."id" = c."membership_id" AND ${OPEN}))
+    LIMIT 1`;
+  return rows.length > 0;
+}
+
 export interface MyVisits {
   id: number;
   name: string;

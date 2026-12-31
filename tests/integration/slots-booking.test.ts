@@ -80,11 +80,21 @@ describe.skipIf(!DATABASE_URL)('booking with slots (integration, real Postgres)'
     expect(await page()).toMatchObject({fromPackage: true, canCancel: true, canMove: true});
     await db.membership.update({where: {id: sub}, data: {status: 'canceled', accessEndsAt: inDays(6)}});
     const move = (start: string) => member.post(`/site-api/bookings/by-token/${token()}/reschedule`, {start, timezone: 'UTC'});
+    // Its last day has the times before it ends, the days after have none.
+    const over = new Date((await db.membership.findUniqueOrThrow({where: {id: sub}, select: {accessEndsAt: true}})).accessEndsAt!).toISOString();
+    const free = ((await member.get(`/site-api/bookings/by-token/${token()}/slots?from=${slot(10, 3).slice(0, 10)}&to=${slot(10, 9).slice(0, 10)}&tz=UTC`)).json.days as {slots: {start: string}[]}[]).flatMap(d => d.slots.map(s => s.start));
+    expect(free).toContain(slot(10, 4));
+    // The page's calendar ends there too.
+    expect(await page()).toMatchObject({moveEndsAt: over});
+    expect(free.filter(start => start >= over)).toEqual([]);
+    expect(Date.parse(over) - Date.parse(free.at(-1)!)).toBeLessThanOrEqual(30 * 60_000);
     expect((await move(slot(10, 9))).json).toMatchObject({error: 'membership_ends', message: expect.stringContaining('uses a slot from it')});
     expect((await move(slot(10, 4))).status).toBe(200);
     expect((await usable())[0]!.left).toBe(3);
     expect((await member.post(`/site-api/bookings/by-token/${token()}/cancel`)).status).toBe(200);
     expect((await usable())[0]!.left).toBe(4);
+    // Moved from a page that was still open.
+    expect((await move(slot(10, 5))).json).toMatchObject({error: 'not_active', message: 'This booking is cancelled.'});
   });
 
   it('cancelled by the client after its month: the slot is gone with that month', async () => {

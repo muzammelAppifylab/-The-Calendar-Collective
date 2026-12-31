@@ -94,6 +94,41 @@ describe.skipIf(!DATABASE_URL)('events: signing up (integration, real Postgres)'
     expect((await signUp(e, 'Maria Lopez')).status).toBe(201);
   });
 
+  it('an account lists its own tickets only, what is to come first, each with its own link', async () => {
+    const far = await make({title: 'Later talk', startsAt: `${day(20)}T18:00`, endsAt: `${day(20)}T20:00`, agenda: []});
+    const e = await make({place: {kind: 'LINK', value: 'https://secret.example.test/room'}, kinds: [seat({perPerson: 2}), seat({name: 'Paid', priceKey: 'short-20'})]});
+    const off = await make({title: 'Called off'});
+    const maria = await signedIn(app, 'maria@example.test', undefined, '203.0.113.21');
+    const ben = await signedIn(app, 'ben@example.test', undefined, '203.0.113.22');
+    expect((await guest().get('/site-api/events/mine')).status).toBe(401);
+    expect((await maria.get('/site-api/events/mine')).json).toEqual({items: []});
+    await got(far, 'Maria', {}, maria);
+    const near = await got(e, 'Maria', {quantity: 2}, maria);
+    await got(e, 'Maria', {kindId: e.kinds[1].id}, maria);
+    await got(off, 'Maria', {}, maria);
+    expect((await owner.request('POST', `/site-api/events/admin/${off.id}/cancel`, {}, key())).status).toBe(200);
+
+    const mine = await maria.get('/site-api/events/mine');
+    expect(mine.headers.get('cache-control')).toContain('no-store');
+    const items = mine.json.items as Json[];
+    expect(items.map(i => [i.title, i.ticket, i.quantity, i.status, i.upcoming])).toEqual([
+      ['Autumn talk', 'Seat', 2, 'CONFIRMED', true],
+      ['Autumn talk', 'Paid', 1, 'HELD', true],
+      ['Later talk', 'Seat', 1, 'CONFIRMED', true],
+      ['Called off', 'Seat', 1, 'CANCELLED', false],
+    ]);
+    expect(items[0]).toMatchObject({path: near.path, startsAt: e.startsAt, place: {kind: 'LINK', text: null}, heldUntil: null});
+    expect(items[1]!.heldUntil).toEqual(expect.any(String));
+    // Nothing the ticket's page keeps back, and no address or door code.
+    expect(JSON.stringify(items)).not.toMatch(/secret\.example|maria@|"code"/);
+    // Somebody else gets nothing, whatever they ask for.
+    const id = (await db.user.findFirstOrThrow({where: {email: 'maria@example.test'}, select: {id: true}})).id;
+    expect((await ben.get(`/site-api/events/mine?userId=${id}`)).json).toEqual({items: []});
+    // Seats nobody paid for in time are no ticket.
+    await lapse();
+    expect(((await maria.get('/site-api/events/mine')).json.items as Json[]).map(i => i.ticket)).toEqual(['Seat', 'Seat', 'Seat']);
+  });
+
   it('forty people at once for the last seats, over two kinds of ticket: never one too many', async () => {
     const e = await make({seats: 7, kinds: [seat({name: 'Front', seats: 3}), seat({name: 'Back', perPerson: 2})]});
     const [front, back] = e.kinds as {id: number}[];

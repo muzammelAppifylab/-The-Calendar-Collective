@@ -124,7 +124,10 @@ export const couponRoutes = new Hono()
   .get('/', withViewer, requireAuth, canSee, withDb, async c => {
     const db = c.var.db;
     const [items, rows] = await Promise.all([rowsOf(c, db), db.appointment.findMany({where: FOR_SALE, orderBy: {title: 'asc'}, take: 200, select: serviceSelect})]);
-    const services: CouponService[] = rows.map(row => ({id: row.id, title: row.title, lengths: durationsOf(row).filter(minutes => pricesOf(pricedOf(row), minutes).length)}));
+    const services: CouponService[] = rows.map(row => {
+      const lengths = durationsOf(row).filter(minutes => pricesOf(pricedOf(row), minutes).length);
+      return {id: row.id, title: row.title, lengths, prices: Object.fromEntries(lengths.map(minutes => [minutes, pricesOf(pricedOf(row), minutes)]))};
+    });
     c.header('Cache-Control', 'private, no-store');
     return c.json({items, services: services.filter(s => s.lengths.length)});
   })

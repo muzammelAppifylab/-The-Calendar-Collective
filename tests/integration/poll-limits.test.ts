@@ -200,8 +200,8 @@ describe.skipIf(!DATABASE_URL)('limits of a meeting poll (integration, real Post
       await db.userRole.create({data: {userId: await userId(email), roleId: made.id}});
       return browser;
     };
-    const planner = await role('planner@example.test', ['site:appointment:manage_own'], '203.0.113.4');
-    const host = await role('host@example.test', ['site:appointment:manage_own', 'site:booking:manage_own'], '203.0.113.5');
+    const planner = await role('planner@example.test', ['site:appointment:manage_own', 'site:booking:read_own'], '203.0.113.4');
+    const host = await role('host@example.test', ['site:appointment:manage_own', 'site:booking:read_own', 'site:booking:manage_own'], '203.0.113.5');
     const refused = await planner.request('POST', '/site-api/polls', body({autoBook: true, closesOn: at(23, 1)}), key());
     expect(refused.status).toBe(403);
     await make({oneEach: true, maxAnswers: 5}, planner);

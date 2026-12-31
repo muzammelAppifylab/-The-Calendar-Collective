@@ -385,8 +385,8 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
     const rows = await list(owner);
     expect(rows).toHaveLength(10);
     expect(rows.every(c => c.company === 'Co')).toBe(true);
-    // An account's address is never copied beside its id.
-    expect(await db.contact.count({where: {userId: {not: null}, email: {not: null}}})).toBe(0);
+    // An account's address is never copied beside its id: only a row the import made first, then tied to the account, has both.
+    expect(await db.contact.count({where: {source: 'booking', userId: {not: null}, email: {not: null}}})).toBe(0);
   });
 
   it('deals: nothing of them until the owner turns them on; seen and changed as the contact is; two people at once', async () => {

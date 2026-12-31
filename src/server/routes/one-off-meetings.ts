@@ -6,6 +6,7 @@ import {audit} from '../../platform/auth';
 import {forbidden, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {idempotencyKeyOf, IdempotencyConflict, idempotent} from '../../platform/idempotency';
 import {signedToken} from '../booking-notices';
+import {bookableHosts, CANT_HOST} from '../host-people';
 import {PERMISSIONS} from '../permissions';
 import {reachesHost, reachOf} from '../reach';
 import {addDays, dateIn, daysBetween, isCalendarDate, zonedToUtc} from '../slots';
@@ -22,7 +23,8 @@ import {linkPath} from './one-off-links';
  * host's default schedule; `null`, or a host without one: Monday to Friday, 9 to 5, in `timezone`. The service books only
  * through its link (`one-off-access.ts`), until the end of `lastDay`.
  */
-const NINE_TO_FIVE = [1, 2, 3, 4, 5].map(weekday => ({weekday, start: '09:00', end: '17:00'}));
+/** The hours of a meeting whose host has no schedule of their own. */
+export const NINE_TO_FIVE = [1, 2, 3, 4, 5].map(weekday => ({weekday, start: '09:00', end: '17:00'}));
 /** The reminder a new service starts with, too. */
 const REMINDER_MIN = 60;
 
@@ -64,14 +66,14 @@ export const oneOffMeetingRoutes = new Hono().post(
     const hostId = input.hostId ?? me;
     if (hostId !== me && !reachesHost(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), hostId)) return forbidden(c);
     const [host, usual, scheduleOk] = await Promise.all([
-      hostId === me ? {id: me} : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
+      hostId === me ? {id: me} : bookableHosts(db, [hostId]).then(found => found[0]),
       db.availabilitySchedule.findFirst({
         where: input.scheduleId ? {id: input.scheduleId, ownerId: hostId} : {ownerId: hostId, isDefault: true},
         select: {id: true, timezone: true},
       }),
       scheduleOf(db, hostId, input.scheduleId),
     ]);
-    if (!host) return c.json(invalid({hostId: 'Choose an active user as the host.'}), 422);
+    if (!host) return c.json(invalid({hostId: `Choose somebody who can host. ${CANT_HOST}`}), 422);
     if (!scheduleOk) return c.json(invalid({scheduleId: NOT_HOSTS_SCHEDULE}), 422);
     const schedule = input.scheduleId === null ? null : usual;
     const timezone = schedule?.timezone ?? input.timezone!;

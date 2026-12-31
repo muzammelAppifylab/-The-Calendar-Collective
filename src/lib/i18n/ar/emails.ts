@@ -2,7 +2,12 @@ import type {emails as source} from '../en/emails';
 import type {Same} from '../translate';
 
 export const emails: Same<typeof source> = {
-  'mail.open': 'فتح',
+  'mail.open.change': 'تغيير أو إلغاء',
+  'mail.open.booking': 'عرض حجزك',
+  'mail.open.request': 'عرض طلبك',
+  'mail.open.pay': 'إتمام الدفع',
+  'mail.open.wait': 'عرض مكانك في القائمة',
+  'mail.open.meeting': 'عرض الاجتماع',
   'mail.hi': 'مرحبًا {name}،',
   'mail.hiThere': 'مرحبًا،',
   'mail.hello': 'مرحبًا،',
@@ -28,6 +33,7 @@ export const emails: Same<typeof source> = {
   'mail.map': 'فتح في الخرائط: {link}',
   'mail.whereAsk': 'المكان: حضوريًا (سيخبرك {@host} بالمكان).',
   'mail.callHost': 'الهاتف: اتصل أنت على {number}.',
+  'mail.callLater': 'الهاتف: أنت من يتصل. ستحصل على الرقم بعد تأكيد الحجز.',
   'mail.hostCallsOn': 'الهاتف: سيتصل بك {@host} على رقمك المنتهي بـ {digits}.',
   'mail.hostCalls': 'الهاتف: سيتصل بك {@host}.',
   'mail.join': 'الانضمام: {link}',
@@ -72,6 +78,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled': 'أُلغي حجزك: {title} ({when}).',
   'mail.cancelledByHost': 'ألغى {@host} حجزك: {title} ({when}).',
   'mail.refund': 'سيُردّ إليك المبلغ الذي دفعته.',
+  'mail.slotBack': 'تعود حصتك إلى باقتك.',
   'mail.fileCancels': 'إذا أضفته إلى تقويمك، فإن ملف التقويم في رسالة التأكيد يلغيه الآن.',
   'mail.tellGuests': 'لا نراسل {@guests}: يُرجى إبلاغهم.',
   'mail.tellGuestsFile': 'لا نراسل {@guests}: يُرجى إبلاغهم. ملفات التقويم الخاصة بهم محدّثة الآن أيضًا.',
@@ -84,7 +91,8 @@ export const emails: Same<typeof source> = {
   'mail.fileMovedChange': 'يحتوي ملف التقويم في رسالة التأكيد على الموعد الجديد الآن. لتغييره مرة أخرى استخدم الرابط في رسالة التأكيد.',
 
   'mail.missed.subject': 'افتقدناك: {title}',
-  'mail.missed': 'سُجّل أنك لم تحضر: {title} ({when}).',
+  'mail.missed': 'افتقدناك في {title} ({when}).',
+  'mail.missed.again': 'إن طرأ لك أمر، يمكنك الحجز من جديد في أي وقت.',
   'mail.mistake.subject': 'خطأ من جهتنا: {title}',
   'mail.mistake': 'أخبرناك أنك لم تحضر {title} ({when}). كان ذلك خطأ من جهتنا وقد صححناه. لا يلزمك فعل أي شيء.',
 
@@ -161,6 +169,7 @@ export const emails: Same<typeof source> = {
     other: 'تم تأكيد حجوزاتك ({count}): {title}.',
   },
   'mail.set.link': 'يعرضها الرابط في هذه الرسالة كلها: غيّر أحدها أو ألغِ كل ما تبقى.',
+  'mail.set.linkOnly': 'يعرضها الرابط في هذه الرسالة كلها.',
   'mail.set.calendar': 'إضافتها كلها إلى تقويمك (Apple وOutlook)',
   'mail.set.cancelled.subject': {
     zero: 'تم الإلغاء: {count} حجز',

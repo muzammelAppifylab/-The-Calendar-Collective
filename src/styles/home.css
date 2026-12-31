@@ -964,8 +964,8 @@
 
 /* ------------------------------------------------------------- responsive -- */
 
-/* The menu wraps to two rows below 860px (global.css): the hero reaches further up behind it. */
-@media (max-width: 860px) {
+/* The menu wraps to two rows below 1000px (global.css): the hero reaches further up behind it. */
+@media (max-width: 1000px) {
   .home-hero {
     --header-space: 118px;
   }

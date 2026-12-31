@@ -1,13 +1,16 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useNavigate} from '@tanstack/react-router';
 import {useState} from 'react';
 
+import {mayHost} from '../../lib/groups';
 import {rules} from '../../lib/rules';
 import type {PermissionRow, RoleRow} from '../../lib/types';
 import {grants, ownCodename} from '../../platform/auth/codenames';
 import {CATALOGUE, PERMISSIONS} from '../../server/permissions';
 import {api, ApiError, read} from '../api';
-import {permissionsQuery, rolesQuery} from '../queries';
+import {leavingRoleQuery, permissionsQuery, rolesQuery} from '../queries';
 import {roleText, useMayGive} from '../role-queries';
+import {Leaving, leavesSomething} from './leaving';
 import {RolePeople} from './role-people';
 import {useMe} from '../shared';
 import {
@@ -89,6 +92,8 @@ export function Roles() {
   const me = useMe();
   const canEdit = Boolean(me.data?.abilities.editRoles);
   const canChangePeople = Boolean(me.data?.abilities.updateUsers);
+  const manageBookings = Boolean(me.data?.abilities.manageBookings);
+  const navigate = useNavigate();
   const mayGive = useMayGive();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -105,13 +110,25 @@ export function Roles() {
   const titles = new Map(catalogue.data?.permissions.map(p => [p.codename, p.title]));
 
   const askDelete = async (role: RoleRow) => {
+    const asks = mayHost(role.permissions) && manageBookings;
+    const left = asks ? await queryClient.fetchQuery(leavingRoleQuery(role.slug)).catch(() => null) : null;
     const done = await confirm({
       title: `Delete the “${role.name}” role?`,
-      body: `${role.members?.count ? 'Everyone who has it loses what it allowed at once, and open' : 'Open'} invitations to it stop working. This can’t be undone.`,
+      body: (
+        <>
+          {`${role.members?.count ? 'Everyone who has it loses what it allowed at once, and open' : 'Open'} invitations to it stop working. This can’t be undone.`}
+          {left && <Leaving left={left} />}
+          {asks && !left && ' Their upcoming bookings could not be checked: look at Bookings first.'}
+        </>
+      ),
       confirmLabel: 'Delete role',
       pendingLabel: 'Deleting…',
       action: () => remove.mutateAsync(role.slug),
     });
+    if (done && left?.upcoming) {
+      toast.success(`The “${role.name}” role is deleted. Hand over or cancel the bookings here.`);
+      return void navigate({to: '/bookings', search: {needs: 'host'}});
+    }
     if (done) toast.success(`The “${role.name}” role is deleted.`);
   };
 
@@ -119,7 +136,7 @@ export function Roles() {
     <div className="app-page screen-roles">
       <PageHeader
         title="Roles"
-        description="What each role lets people do, and who has it."
+        description={canEdit || !me.data ? 'What each role lets people do, and who has it.' : 'What each role lets people do, and who has it. Only the site’s owner can add or change roles.'}
         actions={
           canEdit && (
             <Button icon="plus" onClick={() => setEditing('new')}>
@@ -129,7 +146,7 @@ export function Roles() {
         }
       />
 
-      {roles.error ? (
+      {roles.isLoadingError ? (
         <ErrorNote error={roles.error} />
       ) : roles.isPending ? (
         <div className="grid-2 roles-grid">
@@ -262,13 +279,14 @@ export function Roles() {
           catalogueError={catalogue.error}
           catalogueLoading={catalogue.isPending}
           onClose={() => setEditing(null)}
-          onSaved={name => {
+          onSaved={(name, toHandOver) => {
             toast.success(
               editing === 'new'
                 ? `The “${name}” role is created.`
-                : `The “${name}” role is saved.`
+                : `The “${name}” role is saved.${toHandOver ? ' Hand over or cancel the bookings here.' : ''}`
             );
             setEditing(null);
+            if (toHandOver) void navigate({to: '/bookings', search: {needs: 'host'}});
           }}
         />
       )}
@@ -292,9 +310,13 @@ function RoleForm({
   catalogueError: Error | null;
   catalogueLoading: boolean;
   onClose: () => void;
-  onSaved: (name: string) => void;
+  /** `toHandOver`: people with it can't host any more, and still have bookings. */
+  onSaved: (name: string, toHandOver: boolean) => void;
 }) {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const manageBookings = Boolean(useMe().data?.abilities.manageBookings);
+  const [checking, setChecking] = useState(false);
   const form = useForm(
     {
       slug: role?.slug ?? '',
@@ -318,12 +340,33 @@ function RoleForm({
             })
           )
         : read(api.admin.roles.$post({json: {...values, slug: roleId(values.name, taken), permissions: picked}})),
-    onSuccess: async (_data, values) => {
-      await queryClient.invalidateQueries({queryKey: ['roles']});
-      onSaved(values.name.trim());
-    },
+    onSuccess: () => queryClient.invalidateQueries({queryKey: ['roles']}),
     onError: err => err instanceof ApiError && form.setServerErrors(err.fields),
   });
+  type Values = Parameters<typeof save.mutate>[0];
+  const saveNow = (values: Values) => save.mutate(values, {onSuccess: () => onSaved(values.name.trim(), false)});
+  /** The role lets nobody host any more: what those who host only by it leave behind, asked first. */
+  const submit = async (values: Values) => {
+    if (!role || !mayHost(role.permissions) || mayHost(picked)) return saveNow(values);
+    setChecking(true);
+    const left = manageBookings ? await queryClient.fetchQuery(leavingRoleQuery(role.slug)).catch(() => null) : null;
+    setChecking(false);
+    if (left && !leavesSomething(left)) return saveNow(values);
+    const done = await confirm({
+      title: `People with “${role.name}” can’t host any more?`,
+      body: (
+        <>
+          Without seeing bookings nobody can book them, unless another role of theirs allows it.
+          {left ? <Leaving left={left} /> : ' Their upcoming bookings could not be checked: look at Bookings first.'}
+        </>
+      ),
+      confirmLabel: 'Save role',
+      pendingLabel: 'Saving…',
+      tone: 'danger',
+      action: () => save.mutateAsync(values),
+    });
+    if (done) onSaved(values.name.trim(), Boolean(left?.upcoming));
+  };
   const mayGive = useMayGive();
   const known = catalogue.filter(p => USED.has(p.codename));
   const titles = new Map(known.map(p => [p.codename, p.title]));
@@ -341,13 +384,13 @@ function RoleForm({
       dismissible={!save.isPending}
       title={role ? `Edit ${role.name}` : 'New role'}
       description="Tick what people with this role may do."
-      onSubmit={form.submit(values => save.mutate(values))}
+      onSubmit={form.submit(values => void (checking || submit(values)))}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={!changed || !catalogue.length}>
+          <Button type="submit" pending={save.isPending || checking} pendingLabel="Saving…" disabled={!changed || !catalogue.length}>
             {role ? 'Save role' : 'Create role'}
           </Button>
         </>

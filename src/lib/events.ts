@@ -29,6 +29,8 @@ export const EVENT_LIMITS = {
   name: 80,
   page: 20,
   people: 50,
+  /** Somebody's own list: this many to come, and this many past or cancelled. */
+  mine: 50,
   /** Below this many, a page says how many are left. */
   fewLeft: 10,
 } as const;
@@ -160,6 +162,24 @@ export interface TicketPage {
   canLeave: boolean;
   /** What they signed up in, when that was kept. */
   language?: string;
+}
+
+/** Somebody's own tickets of one kind, in their list. */
+export interface MyTicket {
+  id: number;
+  /** `/ticket/<ref>/`; null without the site's secret. */
+  path: string | null;
+  title: string;
+  startsAt: string;
+  endsAt: string;
+  place: EventPlace;
+  ticket: string;
+  quantity: number;
+  status: SignUpStatus;
+  /** Not paid yet: until when the seats are kept. */
+  heldUntil: string | null;
+  /** Theirs (or kept while they pay), and not over. */
+  upcoming: boolean;
 }
 
 /* ------------------------------- the dashboard ------------------------------- */

@@ -9,6 +9,7 @@ import {problem, requireAuth, requirePermission, withDb, withViewer} from '../..
 import {idempotencyKeyOf, IdempotencyConflict, idempotent} from '../../platform/idempotency';
 import {can} from '../can';
 import {mayChangeContacts} from '../contact-actions';
+import {bookableHosts, CANT_HOST} from '../host-people';
 import {PERMISSIONS} from '../permissions';
 import {type Reach, reachesHost, reachOf, servicesOfWho} from '../reach';
 import {isSlugTaken} from './appointments';
@@ -118,14 +119,14 @@ async function duplicate(tx: Tx, id: number, reach: Reach, seesContact: boolean,
   if (isTemplate) throw new Refused('not_allowed', 'A template can’t be duplicated. Make a new one in Templates.', 409);
   if (oneOff || poll) throw new Refused('not_allowed', 'This was made for one meeting, so it can’t be duplicated. Make a new one instead.', 409);
 
-  // As for a new service: only for a host the viewer looks after, with hosts they may choose, all with an active account.
+  // As for a new service: only for a host the viewer looks after, with hosts they may choose, all of whom can host.
   const people = [...new Set([...(found.hostId === null ? [] : [found.hostId]), ...pool.map(p => p.userId)])];
   if (!reach.all && (found.hostId === null || !people.every(user => reachesHost(reach, user)))) {
     throw new Refused('forbidden', 'It has hosts you can’t make services for, so you can’t duplicate it. Ask an admin to.', 403);
   }
   const others = people.filter(user => user !== reach.me);
-  if (others.length && (await tx.user.count({where: {id: {in: others}, status: 'active'}})) !== others.length) {
-    throw new Refused('host_inactive', 'One of its hosts has no active account. Choose another host first, then duplicate it.', 409);
+  if (others.length && (await bookableHosts(tx, others)).length !== others.length) {
+    throw new Refused('host_inactive', `One of its hosts can’t host now. ${CANT_HOST} Choose another host first, then duplicate it.`, 409);
   }
 
   const title = copyTitle(found.title);

@@ -6,7 +6,7 @@ import {cleanFieldValue, cleanLine, CONTACT_LIMITS as L, type ContactCard, type 
 import {ApiError} from '../api';
 import {type CardPatch, contactApi, ContactExists, contactSetupQuery} from '../contact-api';
 import {ItemForm} from './contact-setup';
-import {Button, Drawer, ErrorNote, Field, rules, Select, useForm, useToast} from '../ui';
+import {Button, Checkbox, Drawer, ErrorNote, Field, rules, Select, useForm, useToast} from '../ui';
 
 const PHONE_WRONG = 'Enter the phone number with its country code, like +44 20 7946 0000.';
 const phoneRule = (v: string) => (!v.trim() || normalizePhone(v) ? null : PHONE_WRONG);
@@ -105,7 +105,11 @@ export function EditContact({contact, card, hidden, canSetUp, onClose}: {contact
     company: card.company ?? '',
     ...Object.fromEntries(defs.map(d => [own(d.id), card.values[d.id] ?? ''])),
   }));
+  // Nobody booked under a name to fall back on.
+  const needsName = contact.kind === 'saved' && Boolean(initial.firstName);
+  const [dropPhone, setDropPhone] = useState(false);
   const form = useForm<Record<string, string>>(initial, {
+    ...(needsName ? {firstName: [rules.required('Enter their first name.')]} : {}),
     phone: [phoneRule],
     ...Object.fromEntries(
       defs.map(d => [
@@ -129,10 +133,11 @@ export function EditContact({contact, card, hidden, canSetUp, onClose}: {contact
     onError: error => error instanceof ApiError && form.setServerErrors(Object.fromEntries(Object.entries(error.fields).map(([key, words]) => [key.replace(/^values\./, 'own'), words]))),
   });
   const changed = (key: string) => cleanLine(form.values[key] ?? '') !== cleanLine(initial[key] ?? '');
-  const dirty = ['firstName', 'lastName', 'phone', 'company', ...defs.map(d => own(d.id))].some(changed);
+  const dirty = ['firstName', 'lastName', 'phone', 'company', ...defs.map(d => own(d.id))].some(changed) || dropPhone;
   const submit = form.submit(values => {
     const body: CardPatch = {};
     for (const key of ['firstName', 'lastName', 'phone', 'company'] as const) if (changed(key)) body[key] = values[key]!;
+    if (dropPhone) body.phone = '';
     const fields = defs.filter(d => changed(own(d.id)));
     if (fields.length) body.values = Object.fromEntries(fields.map(d => [String(d.id), values[own(d.id)]!]));
     if (Object.keys(body).length) save.mutate(body);
@@ -159,7 +164,7 @@ export function EditContact({contact, card, hidden, canSetUp, onClose}: {contact
         </>
       }>
       <div className="form-stack">
-        <Field id="f-firstName" label="First name" optional error={form.error('firstName')} hint={booked ? 'Empty: the name they booked with.' : undefined}>
+        <Field id="f-firstName" label="First name" optional={!needsName} error={form.error('firstName')} hint={booked ? 'Empty: the name they booked with.' : undefined}>
           <input {...form.field('firstName')} type="text" autoComplete="off" maxLength={L.name} />
         </Field>
         <Field id="f-lastName" label="Last name" optional error={form.error('lastName')}>
@@ -171,8 +176,20 @@ export function EditContact({contact, card, hidden, canSetUp, onClose}: {contact
           optional
           error={form.error('phone')}
           hint={hidden && contact.phone ? `Now ${contact.phone}. Leave this empty to keep it.` : 'With its country code, like +44 20 7946 0000.'}>
-          <input {...form.field('phone')} type="tel" autoComplete="off" maxLength={32} />
+          <input {...form.field('phone')} type="tel" autoComplete="off" maxLength={32} disabled={dropPhone} />
         </Field>
+        {/* Who sees the number whole empties the field instead. One from a booking stays with the booking. */}
+        {hidden && card.phone && (
+          <Checkbox
+            label="Remove the number"
+            description={booked ? 'A number they booked with still shows.' : undefined}
+            checked={dropPhone}
+            onChange={on => {
+              setDropPhone(on);
+              if (on) form.set('phone', '');
+            }}
+          />
+        )}
         <Field id="f-company" label="Company" optional error={form.error('company')}>
           <input {...form.field('company')} type="text" autoComplete="off" maxLength={L.company} />
         </Field>

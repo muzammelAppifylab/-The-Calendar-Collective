@@ -19,7 +19,8 @@ const stamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').
 /** RFC 5545 text: escape \ ; , and new lines. */
 const icsText = (value: string) => value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 
-export function calendarLinks(event: CalendarEvent): {google: string; outlook: string; ics: string} {
+/** `times`: every time of a repeat, all in the file; the Google and Outlook links hold the event's own only. */
+export function calendarLinks(event: CalendarEvent, times: readonly Pick<CalendarEvent, 'start' | 'end'>[] = [event]): {google: string; outlook: string; ics: string} {
   const google = new URL('https://calendar.google.com/calendar/render');
   google.search = new URLSearchParams({
     action: 'TEMPLATE',
@@ -44,15 +45,17 @@ export function calendarLinks(event: CalendarEvent): {google: string; outlook: s
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//The Calendar Collective//Booking//EN',
-    'BEGIN:VEVENT',
-    `UID:${stamp(event.start)}-${Math.random().toString(36).slice(2)}@calendar-collective`,
-    `DTSTAMP:${stamp(new Date().toISOString())}`,
-    `DTSTART:${stamp(event.start)}`,
-    `DTEND:${stamp(event.end)}`,
-    `SUMMARY:${icsText(event.title)}`,
-    event.location ? `LOCATION:${icsText(event.location)}` : '',
-    event.details ? `DESCRIPTION:${icsText(event.details)}` : '',
-    'END:VEVENT',
+    ...times.flatMap(({start, end}) => [
+      'BEGIN:VEVENT',
+      `UID:${stamp(start)}-${Math.random().toString(36).slice(2)}@calendar-collective`,
+      `DTSTAMP:${stamp(new Date().toISOString())}`,
+      `DTSTART:${stamp(start)}`,
+      `DTEND:${stamp(end)}`,
+      `SUMMARY:${icsText(event.title)}`,
+      event.location ? `LOCATION:${icsText(event.location)}` : '',
+      event.details ? `DESCRIPTION:${icsText(event.details)}` : '',
+      'END:VEVENT',
+    ]),
     'END:VCALENDAR',
   ]
     .filter(Boolean)

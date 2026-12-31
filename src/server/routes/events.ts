@@ -3,11 +3,11 @@ import {validator} from 'hono/validator';
 
 import {buildIcs} from '../../domain/ics';
 import {EVENT_LIMITS as L, type TicketPage} from '../../lib/events';
-import {normalizeEmail} from '../../platform/auth';
+import {audit, normalizeEmail} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
 import {background} from '../../platform/auth/kit';
 import type {PrismaClient} from '../../platform/db';
-import {problem, withDb, withViewer} from '../../platform/guards';
+import {problem, requireAuth, withDb, withViewer} from '../../platform/guards';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
 import {meetingLink} from '../../platform/meetings';
 import {isBlocked} from '../blocked';
@@ -15,7 +15,7 @@ import {siteLink} from '../booking-notices';
 import {answerIn, answerWith, bookingLanguage, localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {emailsGoOut} from '../email-status';
-import {canLeave, eventPage, loadTicket, publicEvents, type Ticket, ticketPage} from '../event-store';
+import {canLeave, eventPage, loadTicket, publicEvents, type Ticket, ticketPage, ticketsOf} from '../event-store';
 import {kickTicketEmails} from '../event-notices';
 import {dropSignUp, EventStop, lockSignUp, takeSeats, ticketMessage, ticketPath} from '../events';
 import {ownerAddress} from '../owner-address';
@@ -30,6 +30,8 @@ import {idOf, invalid, overLimit, tooMany} from './bookings';
  *   GET  /site-api/events                             the public ones that aren't over
  *   GET  /site-api/events/by-slug/:slug               one: its programme, tickets, whether sign-up is open
  *   POST /site-api/events/by-slug/:slug/sign-up       {kindId, quantity, name?, email?} + Idempotency-Key → 201 {path, pay, heldUntil}
+ *
+ *   GET  /site-api/events/mine                        signed in: my own tickets
  *
  * With the link of somebody's own ticket (`/ticket/<ref>/`):
  *   GET  /site-api/events/by-link/:ref?checkout=      the ticket, and what became of the payment this browser came back from
@@ -73,6 +75,12 @@ async function paymentOf(c: Context, db: PrismaClient, signUpId: number, checkou
 
 export const eventRoutes = new Hono()
   .get('/', withDb, async c => c.json({events: await publicEvents(c.var.db)}))
+
+  // Booked with their account. A ticket's link is signed, not kept, so it is made again here, for its own account only.
+  .get('/mine', withViewer, requireAuth, withDb, async c => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({items: await ticketsOf(c.var.db, c.var.viewer.id!)});
+  })
 
   .get('/by-slug/:slug', withDb, async c => {
     const db = c.var.db;
@@ -220,14 +228,16 @@ export const eventRoutes = new Hono()
     if (!ticket) return noTicket(c);
     const done = await db.$transaction(async tx => {
       const locked = await lockSignUp(tx, ticket.id);
-      if (!locked) return false;
+      if (!locked) return null;
       const {signUp, event} = locked;
       // Pressed twice: the same answer.
-      if (signUp.status === 'CANCELLED') return true;
-      if (!canLeave({...ticket, status: signUp.status, holdExpiresAt: signUp.hold_expires_at, event: {...ticket.event, status: event.status, startsAt: event.starts_at}})) return false;
+      if (signUp.status === 'CANCELLED') return 'gone' as const;
+      if (!canLeave({...ticket, status: signUp.status, holdExpiresAt: signUp.hold_expires_at, event: {...ticket.event, status: event.status, startsAt: event.starts_at}})) return null;
       await dropSignUp(tx, signUp, 'left');
-      return true;
+      return signUp.status;
     });
+    // A ticket that was theirs: the team sees it came back. (Seats nobody paid for never were.)
+    if (done === 'CONFIRMED') await audit(db, {actorUserId: null, action: 'event_ticket_left', target: ['event', ticket.eventId], meta: {signUp: ticket.id}});
     return done ? c.json({ok: true}) : c.json(problem('not_allowed', answerIn(c)('err.event.cantLeave')), 409);
   })
 

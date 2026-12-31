@@ -17,6 +17,7 @@ import {
   TRIGGERS,
   type Trigger,
 } from '../../lib/automations';
+import {withoutTags} from '../../lib/activity';
 import type {BuiltInSwitches} from '../../lib/built-in-emails';
 import {type ContactAction, parseContactAction} from '../../lib/contact-actions';
 import type {Prisma} from '../../generated/prisma/client';
@@ -597,12 +598,12 @@ export const automationRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const scope = await scopeOf(c);
-    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {appointmentId: true, askRating: true, action: true}}) : null;
+    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {appointmentId: true, askRating: true, action: true, subject: true}}) : null;
     if (found?.action && !(await mayChangeContacts(c, db, found.appointmentId))) return noContacts(c);
-    if (found?.askRating && (await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_on', 'This email asks clients to rate their visit. Turn off ratings in Booking settings instead.'), 409);
+    if (found?.askRating && (await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_on', 'This email asks clients to rate their appointment. Turn off ratings in Booking settings instead.'), 409);
     // Its notices go with it (cascade, index on rule_id): nothing more is sent for it.
     const {count} = id ? await db.notificationRule.deleteMany({where: ruleWhere(id, scope)}) : {count: 0};
     if (!count) return notFound(c);
-    await audit(db, {actorUserId: scope.me, action: 'automation_deleted', target: ['automation', id!], ...changes(found?.action)});
+    await audit(db, {actorUserId: scope.me, action: 'automation_deleted', target: ['automation', id!], meta: {...changes(found?.action).meta, ...(found?.subject ? {name: withoutTags(found.subject)} : {})}});
     return c.json({ok: true});
   });

@@ -7,7 +7,7 @@ import type {PrismaClient} from '../platform/db';
 import {type BookingSet, isPlain, type SetVisit} from './booking-sets';
 import {english} from './client-language';
 import {hostKeyOf, isPooled, type LiveAppointment, loadBookableAppointment, type LoadedIntervals, loadIntervals, loadLiveAppointment, slotRulesOf, slotsOf} from './routes/appointments';
-import {addDays, bookingSpan, type ComputedSlot, dateIn, type Interval, limitHits, periodTally, type SlotRules, windowsOn} from './slots';
+import {addDays, bookingSpan, type ComputedSlot, dateIn, type Interval, limitHits, type OpenWindow, periodTally, type SlotRules, windowsOn} from './slots';
 
 /**
  * Several services back to back ("Can be combined with", `appointment_combos`): the client ticks more services, and a time
@@ -139,7 +139,7 @@ function fitsWith(links: readonly Link[], at: number, loaded: LoadedIntervals, w
   const rules: SlotRules = {...slotRulesOf(link.a, link.durationMin), years: loaded.years.get(key)};
   const intervals = loaded.intervals.get(key) ?? [];
   const {opens, closes} = bookingSpan(rules, now);
-  const windows: [number, number][] = [];
+  const windows: OpenWindow[] = [];
   const until = addDays(dateIn(wide.end, rules.timezone), 1);
   for (let date = addDays(dateIn(wide.start, rules.timezone), -1), guard = 0; date <= until && guard < 100; date = addDays(date, 1), guard++) windows.push(...windowsOn(rules, date));
   const before = rules.bufferBeforeMin * MINUTE;

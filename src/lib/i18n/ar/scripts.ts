@@ -8,7 +8,7 @@ export const scripts: Same<typeof source> = {
   'poll.pick': 'اختر وقتًا، أو «لا يناسبني أي منها».',
   'poll.saved': 'شكرًا، حُفظت إجابتك. سنراسلك عند اختيار الوقت، ويمكنك تغييرها هنا حتى ذلك الحين.',
 
-  'rate.choose': 'اختر تقييمك للزيارة.',
+  'rate.choose': 'اختر تقييمك للموعد.',
   'rate.thanks': 'شكرًا لإخبارنا',
 
   'sale.failed': 'لم تتم عملية الدفع ولم يُخصم أي مبلغ. حاول مرة أخرى.',
@@ -35,4 +35,5 @@ export const scripts: Same<typeof source> = {
   'event.choose': 'اختر تذكرة.',
   'event.get': 'احصل على تذكرتي',
   'event.pay': 'المتابعة إلى الدفع',
+  'event.kept': {zero: 'مقاعدك محجوزة لك حتى {time}.', one: 'مقعدك محجوز لك حتى {time}.', two: 'مقعداك محجوزان لك حتى {time}.', few: 'مقاعدك محجوزة لك حتى {time}.', many: 'مقاعدك محجوزة لك حتى {time}.', other: 'مقاعدك محجوزة لك حتى {time}.'},
 };

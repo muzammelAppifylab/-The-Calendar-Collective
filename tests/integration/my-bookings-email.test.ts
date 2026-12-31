@@ -4,7 +4,7 @@ import '../../src/server/background';
 import type {MyBooking} from '../../src/lib/booking';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, meetingRecordings, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, letHost, meetingRecordings, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** "Your bookings" also has what was booked with my address without my account (a guest's, or staff's), once the address is verified: src/server/my-bookings.ts. */
 
@@ -27,6 +27,7 @@ describe.skipIf(!DATABASE_URL)('my bookings made without the account (integratio
     ana = await signedIn(app, 'ana@example.test', undefined, '203.0.113.2');
     ben = await signedIn(app, 'ben@example.test', undefined, '203.0.113.3');
     await signedIn(app, 'host@example.test', undefined, '203.0.113.4');
+    await letHost(await userId('host@example.test'));
     const made = await owner.post('/site-api/appointments/manage', {title: 'Lesson', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek, questions: [], hostId: await userId('host@example.test'), allowRepeat: true, allowGuests: true, recordMeeting: true, recordingFor: 'CLIENT'});
     expect(made.status, JSON.stringify(made.json)).toBe(201);
     service = (made.json.appointment as {id: number}).id;

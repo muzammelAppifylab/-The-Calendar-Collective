@@ -32,7 +32,9 @@ export interface SaleItem {
 }
 
 /** Where staff send money back: nothing is refunded from this dashboard. */
-export const REFUND_HOW = 'Send the money back first. Paid with EzyStudio payments: in EzyStudio, open Payments, pick the payment and press Refund. Paid with your own Stripe, PayPal or Ezypay: do it there.';
+export const REFUND_WAY = 'Paid with EzyStudio payments: in EzyStudio, open Payments, pick the payment and press Refund. Paid with your own Stripe, PayPal or Ezypay: do it there.';
+/** Before a refund is marked as made. */
+export const REFUND_HOW = `Send the money back first. ${REFUND_WAY}`;
 
 /* ------------------------------- packages ------------------------------- */
 
@@ -49,6 +51,14 @@ export const slotsText = (n: number, monthly: boolean, t?: Say) => t?.(monthly ?
 export const monthsText = (n: number, t: Say) => t('span.months', {count: n});
 /** "£30.00", "£30.00 a month", "£80.00 every 3 months", in the dashboard. */
 export const renewsText = (amount: string, renews: Renews | null): string => (!renews ? amount : renews.count > 1 ? `${amount} every ${renews.count} ${renews.every}s` : `${amount} a ${renews.every}`);
+
+/** What an open checkout pays for (`GET /site-api/checkout/:id`), when that is no booking. */
+export interface Bought {
+  title: string;
+  /** A package's slots; null = something else. */
+  slots: number | null;
+  renews: (Renews & {amountCents: number; trialDays: number}) | null;
+}
 
 /** A package anybody can see on `/packages/` (`GET /site-api/packages`). */
 export interface PackageOffer {

@@ -75,7 +75,7 @@ export function ContactActionFields({value: d, onChange, errors, onNewList}: {va
           disabled={!items.length}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `f-${id}-error` : items.length ? undefined : `f-${id}-hint`}
-          options={[{value: '', label: d[id] && !setup.data ? `Set, but you can’t see which ${label.toLowerCase()}` : d[id] && !known ? `The ${label.toLowerCase()} is gone` : `Choose a ${label.toLowerCase()}`}, ...items.map(x => ({value: String(x.id), label: x.name}))]}
+          options={[{value: '', label: d[id] && !setup.data ? `Set, but you can’t see which ${label.toLowerCase()}` : d[id] && !known && setup.isFetching ? 'Loading…' : d[id] && !known ? `The ${label.toLowerCase()} is gone` : `Choose a ${label.toLowerCase()}`}, ...items.map(x => ({value: String(x.id), label: x.name}))]}
         />
       </Field>
     );

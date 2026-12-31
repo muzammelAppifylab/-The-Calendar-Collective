@@ -21,7 +21,7 @@ import {dateTag} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import {joinPath, type MembershipCard, type MembershipOffer, type MembershipService, membershipState, type OwnMembership, pageAfter, shownMemberships} from '../../lib/members';
 import {titleIn} from '../../lib/own-texts';
-import {monthsText} from '../../lib/sales';
+import {monthsText, type PackageOffer, slotsText} from '../../lib/sales';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
@@ -48,11 +48,16 @@ const [offers, own, settings] = await Promise.all([
 const contact = settings?.settings;
 const mine = shownMemberships(own?.memberships ?? []);
 const all = offers?.items ?? [];
-// One of theirs that isn't sold here (a package's, or no longer on sale) is read by its name.
-const cards = mine.some(m => !all.some(p => p.key === m.priceKey)) ? await read<{memberships: MembershipCard[]}>(api['member-booking'].memberships.$get()).catch(() => null) : null;
+// What theirs are called: a package's by the package's name, one no longer on sale as a service kept it.
+const cards = mine.length ? await read<{memberships: MembershipCard[]}>(api['member-booking'].memberships.$get()).catch(() => null) : null;
 const items = wanted.length ? all.filter(p => wanted.includes(p.key)) : all;
 /** The ones asked for aren't sold (any more). */
 const gone = wanted.length > 0 && !items.length;
+// Sold as a package: that page has it.
+if (gone && offers && !checkout) {
+  const packs = await read<{items: PackageOffer[]}>(api.packages.$get()).catch(() => null);
+  if (packs?.items.some(p => p.renews && wanted.includes(p.priceKey))) return Astro.redirect('/packages/', 302);
+}
 const missing = Boolean(offers) && !all.length && !mine.length && !payment;
 const down = !offers && !mine.length && !payment;
 if (missing || down) {
@@ -67,10 +72,12 @@ const every = (p: MembershipOffer) =>
   p.intervalCount > 1 ? t('members.every', {amount: money(p), length: monthsText(p.interval === 'year' ? p.intervalCount * 12 : p.intervalCount, t)}) : t(p.interval === 'year' ? 'members.year' : 'members.month', {amount: money(p)});
 const nameOf = (m: OwnMembership): string => {
   const card = cards?.memberships.find(c => c.subscriptionId === m.subscriptionId);
-  return all.find(p => p.key === m.priceKey)?.name || card?.slots?.name || (card?.name !== 'Membership' && card?.name) || t('members.one');
+  return (card?.name !== 'Membership' && card?.name) || all.find(p => p.key === m.priceKey)?.name || t('members.one');
 };
 /** One that renews already is not sold to them again. */
 const holds = (key: string) => mine.some(m => m.priceKey === key && ['active', 'trial', 'late'].includes(membershipState(m)));
+/** They had it before, or have it: its free trial is over for them. */
+const had = (key: string) => Boolean(own?.memberships.some(m => m.priceKey === key));
 const joined = payment?.status === 'paid' && mine.some(m => m.priceKey === payment.price && membershipState(m) !== 'ended');
 const STATE = {active: t('members.state.active'), trial: t('members.state.trial'), late: t('members.state.late'), ending: t('members.state.ending'), ended: t('members.state.ended')};
 const about = (m: OwnMembership): string => {
@@ -179,7 +186,7 @@ const registerHref = `/account/register/?next=${encodeURIComponent(here)}`;
         {items.length > 0 && (
           <section aria-labelledby="offers-title">
             <h2 id="offers-title" class:list={[mine.length ? 'bk-step-title' : 'visually-hidden']}>
-              {t('packs.onSale')}
+              {t('members.onSale')}
             </h2>
             {!offers!.ready && <p class="notice">{t('members.notReady')}</p>}
             {offers!.ready && !signedIn && (
@@ -195,7 +202,7 @@ const registerHref = `/account/register/?next=${encodeURIComponent(here)}`;
                       <span class="host-item-title">{p.name}</span>
                       <span class="type-chip num">{every(p)}</span>
                     </span>
-                    {p.trialDays > 0 && (
+                    {p.trialDays > 0 && !had(p.key) && (
                       <span class="host-item-facts">
                         <span>{t('members.trial', {length: t('span.days', {count: p.trialDays})})}</span>
                       </span>
@@ -207,7 +214,7 @@ const registerHref = `/account/register/?next=${encodeURIComponent(here)}`;
                         {l.services.map((s, i) => (
                           <>
                             {i > 0 && t('comma')}
-                            <a href={`/book/${encodeURIComponent(s.slug)}/`}>{titleIn(s, language.lang)}</a>
+                            <a href={`/book/${encodeURIComponent(s.slug)}/`}>{titleIn(s, language.lang)}</a>{s.visits && ` (${slotsText(s.visits, true, t)})`}
                           </>
                         ))}
                         {l.parts[1]}

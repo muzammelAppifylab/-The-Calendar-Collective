@@ -129,4 +129,10 @@
   .ev-person .list-row-text {
     flex: 1 0 70%;
   }
+
+  /* After the menu, which stays beside the words. */
+  .ev-event > .badge,
+  .ev-person > .badge {
+    order: 1;
+  }
 }

@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 
+import {afterPress} from '../../lib/after-press';
 import {type PasswordCheck} from '../../lib/password-checks';
 import {type Rule, rules} from '../../lib/rules';
 import {Icon} from './icon';
@@ -211,7 +212,7 @@ export function useForm<V extends Values>(initial: V, schema: Schema<V>, ids: Pa
         refs.current[name] = node;
       },
       onChange: (event: {target: {value: string}}) => set(name, event.target.value as V[typeof name]),
-      onBlur: () => setTouched(current => ({...current, [name]: true})),
+      onBlur: () => afterPress(() => setTouched(current => ({...current, [name]: true}))),
       'aria-invalid': error ? true : undefined,
       'aria-describedby': error ? `${id}-error` : `${id}-hint`,
     };

@@ -65,7 +65,8 @@ import {ConnectBar} from './connect-now';
 import {contactSetupQuery} from './contact-api';
 import {firstMode, visibleRange} from './calendar-dates';
 import {filterOfSearch, readServiceSearch, type ServiceSearch} from './service-list-filters';
-import {StartBookingContext, useMe, useSite} from './shared';
+import {onlyKnown} from './known-search';
+import {StartBookingContext, UnshownErrors, useMe, useSite} from './shared';
 import {
   Avatar,
   Button,
@@ -78,6 +79,7 @@ import {
   LoadingBlock,
   Menu,
   type MenuItem,
+  PageHeader,
   ToastProvider,
 } from './ui';
 
@@ -281,6 +283,7 @@ const rootRoute = createRootRouteWithContext<{queryClient: QueryClient}>()({
     return (
       <ToastProvider>
         <ConfirmProvider>
+          <UnshownErrors />
           <Shell />
         </ConfirmProvider>
       </ToastProvider>
@@ -315,6 +318,8 @@ function Shell() {
   const [signingOut, setSigningOut] = useState(false);
   const viewer = me.data?.viewer;
   const abilities = me.data?.abilities;
+  // An address typed or saved from before: a screen this person's role doesn't have. The routes refuse it too.
+  const closed = abilities && NAV_GROUPS.flat().find(item => item.ability && (resolved === item.to || resolved?.startsWith(`${item.to}/`)) && !allowed({...item, unless: undefined}, abilities));
   // Signed out meanwhile (or never signed in, in the editor Preview, where
   // the host page cannot see the session): go and sign in, then come back.
   const signedOut = viewer !== undefined && viewer.state !== 'user';
@@ -488,7 +493,23 @@ function Shell() {
         <div className="app-main" inert={open}>
           <main className="app-content" id="main">
             <ConnectBar />
-            <Outlet />
+            {closed ? (
+              <div className="app-page">
+                <PageHeader title={closed.label} />
+                <EmptyState
+                  icon="lock"
+                  title="You can’t open this"
+                  action={
+                    <Link className={buttonClass({variant: 'secondary'})} to="/">
+                      Back to the overview
+                    </Link>
+                  }>
+                  Your role doesn’t include this page. The site’s owner can change that.
+                </EmptyState>
+              </div>
+            ) : (
+              <Outlet />
+            )}
           </main>
         </div>
         {booking !== undefined && (
@@ -526,8 +547,8 @@ const accountRoute = createRoute({
   path: '/account',
   staticData: {title: 'Your account'},
   // `?tab=security`: a link can open one section of the account screen.
-  validateSearch: (search: Record<string, unknown>): {tab?: string} =>
-    typeof search.tab === 'string' ? {tab: search.tab} : {},
+  validateSearch: onlyKnown((search: Record<string, unknown>): {tab?: string} =>
+    typeof search.tab === 'string' ? {tab: search.tab} : {}),
   loader: ({context: {queryClient}}) =>
     warm(
       queryClient.ensureQueryData(meQuery),
@@ -541,7 +562,7 @@ const myBookingsRoute = createRoute({
   path: '/my-bookings',
   staticData: {title: 'Your bookings'},
   // `?view=calendar`: the month instead of the list.
-  validateSearch: (search: Record<string, unknown>): {view?: 'calendar'} => (search.view === 'calendar' ? {view: 'calendar'} : {}),
+  validateSearch: onlyKnown((search: Record<string, unknown>): {view?: 'calendar'} => (search.view === 'calendar' ? {view: 'calendar'} : {})),
   loaderDeps: ({search}) => ({calendar: search.view === 'calendar'}),
   loader: ({context: {queryClient}, deps}) =>
     warm(
@@ -560,7 +581,7 @@ const usersRoute = createRoute({
   path: '/users',
   staticData: {title: 'Users'},
   // `?tab=`: the open tab, so a reload or a link keeps it.
-  validateSearch: (search: Record<string, unknown>): {tab?: 'invites' | 'teams'} => (search.tab === 'invites' || search.tab === 'teams' ? {tab: search.tab} : {}),
+  validateSearch: onlyKnown((search: Record<string, unknown>): {tab?: 'invites' | 'teams'} => (search.tab === 'invites' || search.tab === 'teams' ? {tab: search.tab} : {})),
   loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(usersQuery({email: '', status: ''}))),
   component: lazyRouteComponent(() => import('./screens/users'), 'Users'),
 });
@@ -586,7 +607,7 @@ const appointmentsRoute = createRoute({
   // `?poll=12`: that meeting poll (its emails link here), also while Meeting polls is switched off.
   // `?tab=events&event=12&code=K7QM2XRA`: the Events tab, one of them, and a ticket's code (its QR opens this).
   // `?status=&type=&hostId=&length=&place=&search=`: the services list's filters, so a filtered list can be shared or reloaded.
-  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; poll?: number; tab?: 'events' | 'templates'; event?: number; code?: string} & ServiceSearch => {
+  validateSearch: onlyKnown((search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; poll?: number; tab?: 'events' | 'templates'; event?: number; code?: string} & ServiceSearch => {
     const edit = Number(search.edit);
     const poll = Number(search.poll);
     if (search.tab === 'events') {
@@ -596,7 +617,7 @@ const appointmentsRoute = createRoute({
     }
     if (search.tab === 'templates') return {tab: 'templates' as const};
     return {...newSearch(search), ...(Number.isSafeInteger(edit) && edit > 0 ? {edit} : {}), ...(Number(search.limits) === 1 ? {limits: 1 as const} : {}), ...(Number.isSafeInteger(poll) && poll > 0 ? {poll} : {}), ...readServiceSearch(search)};
-  },
+  }),
   // The address is read here, not in `loaderDeps`: a changed filter then never holds the screen back.
   loader: ({context: {queryClient}, location}) =>
     warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(filterOfSearch(readServiceSearch(location.search)))), queryClient.ensureQueryData(meQuery)),
@@ -615,12 +636,12 @@ const emailsRoute = createRoute({
   path: '/emails',
   staticData: {title: 'Emails'},
   // `?appointment=12`: one service's booking emails (the appointment form links here). `?tab=news&add=1`: a new automatic email.
-  validateSearch: (search: Record<string, unknown>): {tab?: 'news' | 'team'; appointment?: number; add?: 1} => {
+  validateSearch: onlyKnown((search: Record<string, unknown>): {tab?: 'news' | 'team'; appointment?: number; add?: 1} => {
     const tab = (['news', 'team'] as const).find(item => item === search.tab);
     if (tab) return {tab, ...(tab === 'news' && Number(search.add) === 1 ? {add: 1 as const} : {})};
     const id = Number(search.appointment);
     return Number.isSafeInteger(id) && id > 0 ? {appointment: id} : {};
-  },
+  }),
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/emails'), 'Emails'),
 });
@@ -628,10 +649,10 @@ const emailsRoute = createRoute({
 const automationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/automations',
-  validateSearch: (search: Record<string, unknown>): {appointment?: number} => {
+  validateSearch: onlyKnown((search: Record<string, unknown>): {appointment?: number} => {
     const id = Number(search.appointment);
     return Number.isSafeInteger(id) && id > 0 ? {appointment: id} : {};
-  },
+  }),
   beforeLoad: ({search}) => {
     throw redirect({to: '/emails', search, replace: true});
   },
@@ -641,7 +662,7 @@ const webhooksRoute = createRoute({
   path: '/webhooks',
   staticData: {title: 'Webhooks and API'},
   // `?tab=keys`: the API keys.
-  validateSearch: (search: Record<string, unknown>): {tab?: 'keys'} => (search.tab === 'keys' ? {tab: 'keys'} : {}),
+  validateSearch: onlyKnown((search: Record<string, unknown>): {tab?: 'keys'} => (search.tab === 'keys' ? {tab: 'keys'} : {})),
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(webhooksQuery)),
   component: lazyRouteComponent(() => import('./screens/webhooks'), 'Webhooks'),
 });
@@ -650,7 +671,7 @@ const paymentsRoute = createRoute({
   path: '/payments',
   staticData: {title: 'Payments'},
   // `?tab=`: links from other screens (a price to add) open the right one.
-  validateSearch: (search: Record<string, unknown>): {tab?: 'packages' | 'coupons'} => (search.tab === 'packages' || search.tab === 'coupons' ? {tab: search.tab} : {}),
+  validateSearch: onlyKnown((search: Record<string, unknown>): {tab?: 'packages' | 'coupons'} => (search.tab === 'packages' || search.tab === 'coupons' ? {tab: search.tab} : {})),
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(paymentsQuery)),
   component: lazyRouteComponent(() => import('./screens/payments'), 'Payments'),
 });
@@ -668,12 +689,12 @@ const bookingsRoute = createRoute({
   // `?tab=pending`: a link can open one status tab (Upcoming is the default, no param);
   // `?view=calendar`: the calendar instead of the list.
   // `?needs=answer|refund|host|recording`: only what waits for staff (the overview's notices link there). `?waiting=1`: who is on a waiting list. `?booking=12`: that booking's details, open.
-  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'; needs?: BookingNeed; waiting?: 1; booking?: number | undefined} => {
+  validateSearch: onlyKnown((search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'; needs?: BookingNeed; waiting?: 1; booking?: number | undefined} => {
     const tab = BOOKING_TABS.find(item => item.value === search.tab)?.value;
     const needs = BOOKING_NEEDS.find(item => item === search.needs);
     const booking = Number(search.booking);
     return {...(needs && search.view !== 'calendar' ? {needs} : {}), ...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {}), ...(Number(search.waiting) === 1 ? {waiting: 1 as const} : {}), ...(Number.isSafeInteger(booking) && booking > 0 ? {booking} : {})};
-  },
+  }),
   loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming', needs: search.needs ?? '', calendar: search.view === 'calendar'}) as const,
   loader: ({context: {queryClient}, deps}) =>
     warm(
@@ -692,10 +713,10 @@ const contactsRoute = createRoute({
   path: '/contacts',
   staticData: {title: 'Contacts'},
   // `?setup=1`: with "Set up contacts" open (an automation leads there to turn on deals).
-  validateSearch: (search: Record<string, unknown>): {tab?: 'companies' | 'todo' | 'deals' | 'emails'; setup?: 1} => {
+  validateSearch: onlyKnown((search: Record<string, unknown>): {tab?: 'companies' | 'todo' | 'deals' | 'emails'; setup?: 1} => {
     const tab = (['companies', 'todo', 'deals', 'emails'] as const).find(item => item === search.tab);
     return {...(tab ? {tab} : {}), ...(Number(search.setup) === 1 ? {setup: 1 as const} : {})};
-  },
+  }),
   // Where news emails were before.
   beforeLoad: ({search}) => {
     if (search.tab === 'emails') throw redirect({to: '/emails', search: {tab: 'news'}, replace: true});
@@ -708,7 +729,7 @@ const analyticsRoute = createRoute({
   path: '/analytics',
   staticData: {title: 'Analytics'},
   // `?from=&to=` (days, both kept or neither), `?appointment=12`, `?host=3`: a filtered view can be shared or reloaded.
-  validateSearch: (search: Record<string, unknown>): AnalyticsSearch => {
+  validateSearch: onlyKnown((search: Record<string, unknown>): AnalyticsSearch => {
     const id = (value: unknown) => {
       const n = Number(value);
       return Number.isSafeInteger(n) && n > 0 ? n : undefined;
@@ -719,7 +740,7 @@ const analyticsRoute = createRoute({
     const appointment = id(search.appointment);
     const host = id(search.host);
     return {...(from && to ? {from, to} : {}), ...(appointment ? {appointment} : {}), ...(host ? {host} : {})};
-  },
+  }),
   loaderDeps: ({search}) => search,
   loader: ({context: {queryClient}, deps}) => {
     const filter = analyticsFilterOf(deps);
@@ -754,14 +775,14 @@ const activityRoute = createRoute({
   path: '/activity',
   staticData: {title: 'Activity'},
   // `?kind=&period=&who=`: the filters live in the URL, so a filtered view can be shared or reloaded.
-  validateSearch: (search: Record<string, unknown>): {kind?: ActivityKind; period?: ActivityPeriod; who?: string} => {
+  validateSearch: onlyKnown((search: Record<string, unknown>): {kind?: ActivityKind; period?: ActivityPeriod; who?: string} => {
     const who = typeof search.who === 'string' ? search.who.trim().slice(0, ACTIVITY_SEARCH_MAX) : '';
     return {
       ...(isActivityKind(search.kind) ? {kind: search.kind} : {}),
       ...(isActivityPeriod(search.period) ? {period: search.period} : {}),
       ...(who ? {who} : {}),
     };
-  },
+  }),
   loaderDeps: ({search}): ActivityFilter => ({kind: search.kind ?? '', period: search.period ?? '', who: search.who ?? ''}),
   loader: ({context: {queryClient}, deps}) => warm(queryClient.ensureInfiniteQueryData(activityQuery(deps))),
   component: lazyRouteComponent(() => import('./screens/activity'), 'Activity'),

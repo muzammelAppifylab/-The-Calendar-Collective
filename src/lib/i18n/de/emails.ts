@@ -2,7 +2,12 @@ import type {emails as source} from '../en/emails';
 import type {Same} from '../translate';
 
 export const emails: Same<typeof source> = {
-  'mail.open': 'Öffnen',
+  'mail.open.change': 'Ändern oder stornieren',
+  'mail.open.booking': 'Buchung ansehen',
+  'mail.open.request': 'Anfrage ansehen',
+  'mail.open.pay': 'Jetzt bezahlen',
+  'mail.open.wait': 'Eintrag ansehen',
+  'mail.open.meeting': 'Termin ansehen',
   'mail.hi': 'Guten Tag {name},',
   'mail.hiThere': 'Guten Tag,',
   'mail.hello': 'Guten Tag,',
@@ -21,6 +26,7 @@ export const emails: Same<typeof source> = {
   'mail.map': 'In Karten öffnen: {link}',
   'mail.whereAsk': 'Wo: persönlich (den Ort erfahren Sie noch).',
   'mail.callHost': 'Telefon: Bitte rufen Sie an unter {number}.',
+  'mail.callLater': 'Telefon: Sie rufen an. Die Nummer erhalten Sie, sobald gebucht ist.',
   'mail.hostCallsOn': 'Telefon: Sie werden unter Ihrer Nummer mit den Endziffern {digits} angerufen.',
   'mail.hostCalls': 'Telefon: Sie werden angerufen.',
   'mail.join': 'Teilnehmen: {link}',
@@ -65,6 +71,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled': 'Ihre Buchung für {title} am {when} ist storniert.',
   'mail.cancelledByHost': 'Wir mussten Ihre Buchung für {title} am {when} leider absagen.',
   'mail.refund': 'Ihre Zahlung wird erstattet.',
+  'mail.slotBack': 'Ihr Credit geht zurück in Ihr Paket.',
   'mail.fileCancels': 'Falls Sie den Termin in Ihren Kalender eingetragen haben: Die Kalenderdatei in Ihrer Bestätigungs-E-Mail sagt ihn jetzt ab.',
   'mail.tellGuests': 'Wir schreiben Ihre {@guests} nicht an: Bitte geben Sie selbst Bescheid.',
   'mail.tellGuestsFile': 'Wir schreiben Ihre {@guests} nicht an: Bitte geben Sie selbst Bescheid. Deren Kalenderdateien sind bereits aktualisiert.',
@@ -77,7 +84,8 @@ export const emails: Same<typeof source> = {
   'mail.fileMovedChange': 'Die Kalenderdatei in Ihrer Bestätigungs-E-Mail enthält jetzt die neue Zeit. Über den Link in Ihrer Bestätigungs-E-Mail können Sie den Termin erneut ändern.',
 
   'mail.missed.subject': 'Wir haben Sie vermisst: {title}',
-  'mail.missed': 'Für {title} am {when} wurden Sie als nicht erschienen vermerkt.',
+  'mail.missed': 'Wir haben Sie vermisst: {title} am {when}.',
+  'mail.missed.again': 'Falls etwas dazwischengekommen ist, können Sie jederzeit neu buchen.',
   'mail.mistake.subject': 'Unser Fehler: {title}',
   'mail.mistake': 'Wir haben Ihnen geschrieben, dass Sie {title} am {when} verpasst haben. Das war unser Fehler und ist korrigiert. Sie müssen nichts tun.',
 
@@ -122,6 +130,7 @@ export const emails: Same<typeof source> = {
   'mail.set.confirmed': {one: 'Ihre Buchung ist bestätigt.', other: 'Ihre {count} Buchungen sind bestätigt.'},
   'mail.set.confirmedOf': {one: 'Ihre Buchung für {title} ist bestätigt.', other: 'Ihre {count} Buchungen für {title} sind bestätigt.'},
   'mail.set.link': 'Der Link in dieser E-Mail zeigt alle: Sie können einzelne ändern oder alle verbleibenden stornieren.',
+  'mail.set.linkOnly': 'Der Link in dieser E-Mail zeigt alle.',
   'mail.set.calendar': 'Alle zum Kalender hinzufügen (Apple, Outlook)',
   'mail.set.cancelled.subject': {one: 'Storniert: {count} Buchung', other: 'Storniert: {count} Buchungen'},
   'mail.set.cancelled': {one: 'Ihre Buchung ist storniert.', other: 'Ihre {count} Buchungen sind storniert.'},

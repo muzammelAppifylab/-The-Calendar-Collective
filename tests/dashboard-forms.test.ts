@@ -38,17 +38,20 @@ it('everything the app writes down has its words and its kind in the activity lo
   expect([...written].filter(a => !kinds.has(a))).toEqual([]);
 });
 
-it('the activity log says names, and a number only when there is none', () => {
+it('the activity log says names, and what kind of thing it was when there is none', () => {
   const line = (over: Partial<ActivityRow>) => {
     const {what, detail} = inWords({id: '1', actor: {id: 1, name: 'Sam'}, action: 'poll_changed', target: 'meeting_poll:3', meta: null, createdAt: '2027-01-01T00:00:00Z', ...over});
     return [what, detail];
   };
   expect(line({targetName: 'Team lunch'})).toEqual(['changed poll “Team lunch”', undefined]);
-  expect(line({})).toEqual(['changed poll #3', undefined]);
+  expect(line({})).toEqual(['changed a poll', undefined]);
   const moved = {action: 'booking_moved', target: 'booking:18'};
   expect(line({...moved, targetName: 'Maria Lopez', targetNote: 'Haircut'})).toEqual(['moved Maria Lopez’s booking to another time', 'Haircut']);
-  expect(line(moved)).toEqual(['moved booking #18 to another time', undefined]);
+  expect(line(moved)).toEqual(['moved a booking to another time', undefined]);
   expect(line({action: 'webhook_tested', target: 'webhook:2', targetName: 'hooks.example.com', meta: {ok: true}})).toEqual(['sent a test to webhook “hooks.example.com”', 'Delivered']);
   expect(line({action: 'appointment_deleted', target: 'appointment:9', meta: {name: 'Haircut'}})).toEqual(['deleted appointment “Haircut”', undefined]);
+  expect(line({action: 'automation_deleted', target: 'automation:32', meta: {name: 'Reminder: …'}})).toEqual(['deleted booking email “Reminder: …”', undefined]);
+  expect(line({action: 'automation_deleted', target: 'automation:40', meta: {action: 'list_add'}})).toEqual(['deleted the contact automation “Add them to a list”', undefined]);
+  expect(line({action: 'deal_deleted', target: 'deal:1'})).toEqual(['deleted a deal', undefined]);
   expect(line({action: 'api_key_used', target: 'api_key:1', meta: {key: 'Zapier', did: 'move'}})).toEqual(['moved a booking with API key “Zapier”', undefined]);
 });
