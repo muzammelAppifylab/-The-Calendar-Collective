@@ -1,5 +1,6 @@
 import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
+import {HTTPException} from 'hono/http-exception';
 
 import {isPreview} from '../platform/api';
 import {adminRoutes, authRoutes, getAccess, getViewer} from '../platform/auth';
@@ -140,6 +141,9 @@ import {webhookRoutes} from './routes/webhooks';
 /** A path safe to log: a manage link's token (`/bookings/by-token/<token>/…`) never reaches a log. */
 export const redactPath = (path: string) => path.replace(/(\/(?:by-token|by-link|coming|confirm|connect|news|pay|poll|rate|room-invite|ticket|waiting)\/)[^/]+/g, '$1[token]');
 
+/** The request's own fault, not ours: a body that isn't JSON, or a character no text here can hold (Postgres refuses `\0`). */
+const unreadable = (err: Error) => (err instanceof HTTPException && err.status === 400) || /\b(22021|22P05)\b/.test(err.message);
+
 export const app = new Hono()
   .basePath('/site-api')
   // The editor Preview only: auth cookies carried in headers (its gateway drops cookies).
@@ -277,6 +281,7 @@ export const app = new Hono()
 
   .notFound(c => c.json(problem('not_found', 'No such Site API route.'), 404))
   .onError((err, c) => {
+    if (unreadable(err)) return c.json(problem('invalid_input', 'Something in this request can’t be read. Check what you typed and try again.'), 422);
     // The message only: an error object can carry request details.
     console.error(`site-api ${c.req.method} ${redactPath(c.req.path)}: ${err.message}`);
     return c.json(problem('internal_error', 'Something went wrong.'), 500);
