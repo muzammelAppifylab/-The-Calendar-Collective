@@ -1207,6 +1207,8 @@ export interface CalendarConnection {
   shareWith: string | null;
   /** The site secret the owner adds. */
   secretName: string;
+  /** You may connect any Google calendar here; false = only the one of the address this host signs in with. */
+  anyAddress: boolean;
   /** At most `BOOKING_LIMITS.calendars`, oldest first. */
   calendars: HostCalendar[];
   /** The services a calendar may skip: the host's own, and team services they are in. */

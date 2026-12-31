@@ -57,7 +57,7 @@ function TurnOn({connection, owner}: {connection: CalendarConnection; owner: boo
           On this app’s Secrets page in the dashboard where you manage this site, add <code>{connection.secretName}</code> and paste everything in that file. Never paste it anywhere else.
         </li>
       </ol>
-      <p className="muted">You do this once. Then each host connects their own calendar here.</p>
+      <p className="muted">You do this once. Then each host connects the calendar of the address they sign in with here. Any other calendar, you or an admin connect for them.</p>
     </div>
   );
 }
@@ -87,14 +87,15 @@ function ShareWith({address}: {address: string}) {
 
 type Connected = (data: CalendarConnection) => void;
 
-function GoogleDrawer({open, onClose, hostId, shareWith, onDone}: {open: boolean; onClose: () => void; hostId: number | null; shareWith: string; onDone: Connected}) {
+/** `own`: the address filled in, when only that one can be connected. */
+function GoogleDrawer({open, onClose, hostId, shareWith, anyAddress, own, onDone}: {open: boolean; onClose: () => void; hostId: number | null; shareWith: string; anyAddress: boolean; own: string; onDone: Connected}) {
   const toast = useToast();
-  const form = useForm({calendarId: ''}, {calendarId: [v => (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim()) ? null : 'Enter your Google address, like name@gmail.com.')]});
+  const form = useForm({calendarId: own}, {calendarId: [v => (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim()) ? null : 'Enter your Google address, like name@gmail.com.')]});
   const connect = useMutation({
     mutationFn: (calendarId: string) => bookingApi.connectCalendar({calendarId, ...(hostId ? {hostId} : {})}),
     onSuccess: data => {
       onDone(data);
-      form.reset({calendarId: ''});
+      form.reset({calendarId: own});
       toast.success('Calendar connected.');
       onClose();
     },
@@ -125,7 +126,11 @@ function GoogleDrawer({open, onClose, hostId, shareWith, onDone}: {open: boolean
           id="f-calendarId"
           label="2. Your Google address"
           error={form.error('calendarId')}
-          hint="For another calendar than your main one, its Calendar ID, from the same settings page under “Integrate calendar”.">
+          hint={
+            anyAddress
+              ? 'For another calendar than the main one, its Calendar ID, from the same settings page under “Integrate calendar”.'
+              : 'Only the calendar of the address this host signs in with. The site’s owner or an admin can connect another one.'
+          }>
           <input {...form.field('calendarId')} type="email" autoComplete="off" maxLength={254} placeholder="name@gmail.com" />
         </Field>
         {general(connect.error) && <ErrorNote error={connect.error!} title="Not connected" />}
@@ -380,6 +385,7 @@ export function HostCalendarsCard({hostId, readOnly}: {hostId: number | null; re
   const googles = calendars.filter(c => c.kind === 'GOOGLE');
   const abilities = me.data?.abilities;
   const mayCancel = Boolean(abilities?.manageBookings || (abilities?.manageOwnBookings && (hostId === null || hostId === me.data?.viewer.id)));
+  const own = data && !data.anyAddress && (hostId === null || hostId === me.data?.viewer.id) ? (me.data?.viewer.email ?? '') : '';
   const fullUp = calendars.length >= L.calendars;
   return (
     <Card title="Calendars" description="A time that is busy in a connected calendar can’t be booked. New bookings can be added to one Google calendar.">
@@ -416,7 +422,7 @@ export function HostCalendarsCard({hostId, readOnly}: {hostId: number | null; re
           )}
         </div>
       )}
-      {!readOnly && data?.shareWith && <GoogleDrawer open={open === 'google'} onClose={() => setOpen(null)} hostId={hostId} shareWith={data.shareWith} onDone={keep} />}
+      {!readOnly && data?.shareWith && <GoogleDrawer key={own} open={open === 'google'} onClose={() => setOpen(null)} hostId={hostId} shareWith={data.shareWith} anyAddress={data.anyAddress} own={own} onDone={keep} />}
       {!readOnly && <LinkDrawer open={open === 'link'} onClose={() => setOpen(null)} hostId={hostId} onDone={keep} />}
       {!readOnly && chosen && data && <SettingsDrawer key={chosen.id} calendar={chosen} services={data.services} mayCancel={mayCancel} onClose={() => setOpen(null)} onDone={keep} />}
     </Card>

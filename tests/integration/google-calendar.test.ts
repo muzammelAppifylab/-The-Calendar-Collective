@@ -105,7 +105,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     calendars.clear();
     calendars.set('ana@gmail.com', {role: 'writer', events: new Map()});
     owner = await ownerSignedIn(app, undefined, '203.0.113.1');
-    ana = await signedIn(app, 'ana@example.test', undefined, '203.0.113.2');
+    ana = await signedIn(app, 'ana@gmail.com', undefined, '203.0.113.2');
     ben = await signedIn(app, 'ben@example.test', undefined, '203.0.113.3');
     const role = await db.role.upsert({where: {slug: 'cal-host'}, create: {slug: 'cal-host', name: 'Host'}, update: {}, select: {id: true}});
     const perms = await db.permission.findMany({
@@ -113,7 +113,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
       select: {id: true},
     });
     await db.rolePermission.createMany({data: perms.map(p => ({roleId: role.id, permissionId: p.id})), skipDuplicates: true});
-    for (const email of ['ana@example.test', 'ben@example.test']) await db.userRole.create({data: {userId: await userId(email), roleId: role.id}});
+    for (const email of ['ana@gmail.com', 'ben@example.test']) await db.userRole.create({data: {userId: await userId(email), roleId: role.id}});
     await service(ana, {title: 'Haircut'});
   });
 
@@ -131,6 +131,8 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     expect(res.status).toBe(201);
   };
   const connect = (browser: Browser, calendarId = 'ana@gmail.com', over: Record<string, unknown> = {}) => browser.request('PUT', '/site-api/calendars', {calendarId, ...over});
+  /** Another calendar than the one of the address they sign in with: the owner connects it for them. */
+  const connectFor = async (email: string, calendarId: string) => owner.request('PUT', '/site-api/calendars', {calendarId, hostId: await userId(email)});
   let ip = 10;
   const book = (hour: number, over: Record<string, unknown> = {}) =>
     new Browser(app, `198.51.100.${ip++}`).post('/site-api/bookings', {
@@ -217,13 +219,30 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
   });
 
   it('only one’s own: not a colleague’s calendar, not another host’s settings', async () => {
-    await connect(ana);
-    const taken = await connect(ben);
-    calendars.set('ana@example.test', {role: 'writer', events: new Map()});
-    const address = await connect(ben, 'ana@example.test');
+    // Ana's other calendar, shared with the site and connected by nobody yet: a colleague who knows its address can't take it.
+    calendars.set('ana.private@gmail.com', {role: 'writer', events: new Map()});
+    const first = await connect(ben, 'ana.private@gmail.com');
+    const address = await connect(ben, 'ana@gmail.com');
     const unknown = await connect(ben, 'nobody@gmail.com');
-    for (const res of [taken, address, unknown]) expect([res.status, res.json.error, res.json.message]).toEqual([409, 'calendar_not_shared', unknown.json.message]);
-    const anaId = await userId('ana@example.test');
+    for (const res of [first, address, unknown]) expect([res.status, res.json.error, res.json.fields]).toEqual([409, 'calendar_own_only', unknown.json.fields]);
+    expect(await db.connectedCalendar.count()).toBe(0);
+    expect((await ben.get('/site-api/calendars')).json.anyAddress).toBe(false);
+
+    // Their own one they connect; the other one the owner connects for them. After that it can be connected again.
+    expect((await connect(ana)).status).toBe(200);
+    expect((await connect(ana, 'ana.private@gmail.com')).json.error).toBe('calendar_own_only');
+    const helped = await connectFor('ana@gmail.com', 'ana.private@gmail.com');
+    expect([helped.status, helped.json.anyAddress]).toEqual([200, true]);
+    expect((await connect(ana, 'ana.private@gmail.com')).status).toBe(200);
+    // Nor does the owner give one person's calendar to another.
+    for (const id of ['ana@gmail.com', 'ana.private@gmail.com', 'nobody@gmail.com']) expect((await connectFor('ben@example.test', id)).json.error).toBe('calendar_not_shared');
+
+    // An address nobody proved is theirs isn't theirs.
+    calendars.set('ben@example.test', {role: 'writer', events: new Map()});
+    await db.user.update({where: {email: 'ben@example.test'}, data: {emailVerifiedAt: null}});
+    expect((await connect(ben, 'ben@example.test')).status).not.toBe(200);
+
+    const anaId = await userId('ana@gmail.com');
     expect((await ben.get(`/site-api/calendars?hostId=${anaId}`)).status).toBe(404);
     expect((await connect(ben, 'ben@gmail.com', {hostId: anaId})).status).toBe(404);
     expect((await ben.request('DELETE', `/site-api/calendars/${await calendarId()}`)).status).toBe(404);
@@ -305,7 +324,8 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     expect(await busy()).toEqual([]);
     expect((await book(10)).status).toBe(201);
 
-    await connect(ben, 'ana@gmail.com');
+    calendars.set('ben@example.test', {role: 'writer', events: new Map([['d2', {id: 'd2', summary: 'Dentist', start: {dateTime: slot(10)}, end: {dateTime: slot(11)}}]])});
+    await connect(ben, 'ben@example.test');
     expect(await db.connectedCalendar.count()).toBe(1);
     await db.user.delete({where: {id: await userId('ben@example.test')}});
     await runBookingCleanup(db);
@@ -346,7 +366,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     await db.rolePermission.create({data: {roleId: role.id, permissionId: id}});
     const looker = await signedIn(app, 'looker@example.test', undefined, '203.0.113.9');
     await db.userRole.create({data: {userId: await userId('looker@example.test'), roleId: role.id}});
-    const res = await looker.get(`/site-api/calendars?hostId=${await userId('ana@example.test')}`);
+    const res = await looker.get(`/site-api/calendars?hostId=${await userId('ana@gmail.com')}`);
     expect(listOf(res)[0]).toMatchObject({calendarId: 'a•••@gmail.com'});
     expect(listOf(await ana.get('/site-api/calendars'))[0]).toMatchObject({calendarId: 'ana@gmail.com'});
   });
@@ -367,7 +387,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
       await connect(ana);
       put(FAMILY, 'f1', slot(10), slot(11));
       theirs('d1', slot(12), slot(13));
-      const both = await connect(ana, FAMILY);
+      const both = await connectFor('ana@gmail.com', FAMILY);
       expect((both.json.calendars as {addsBookings: boolean}[]).map(c => c.addsBookings)).toEqual([true, false]);
       expect((await book(10)).status).toBe(409);
       expect((await book(12)).status).toBe(409);
@@ -390,7 +410,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     it('one that doesn’t block, one that skips a service, and what each forgets when it goes', async () => {
       await service(ana, {title: 'Yoga'});
       await connect(ana);
-      await connect(ana, FAMILY);
+      await connectFor('ana@gmail.com', FAMILY);
       put(FAMILY, 'f1', slot(10), slot(11));
       theirs('d1', slot(12), slot(13));
       await sync();
@@ -417,8 +437,8 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
 
     it('at most five, also for two at once; someone else’s is not there', async () => {
       for (let i = 0; i < 6; i++) calendars.set(`c${i}@gmail.com`, {role: 'writer', events: new Map()});
-      for (let i = 0; i < 4; i++) expect((await connect(ana, `c${i}@gmail.com`)).status).toBe(200);
-      const last = await Promise.all([connect(ana, 'c4@gmail.com'), connect(ana, 'c5@gmail.com')]);
+      for (let i = 0; i < 4; i++) expect((await connectFor('ana@gmail.com', `c${i}@gmail.com`)).status).toBe(200);
+      const last = await Promise.all([connectFor('ana@gmail.com', 'c4@gmail.com'), connectFor('ana@gmail.com', 'c5@gmail.com')]);
       expect(last.map(r => r.status).sort()).toEqual([200, 409]);
       expect(await db.connectedCalendar.count({where: {addsBookings: true}})).toBe(1);
       const id = await calendarId('c0@gmail.com');
@@ -431,9 +451,9 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
 
     it('two switches at once: still one calendar takes the bookings', async () => {
       await connect(ana);
-      await connect(ana, FAMILY);
+      await connectFor('ana@gmail.com', FAMILY);
       calendars.set('work@gmail.com', {role: 'writer', events: new Map()});
-      await connect(ana, 'work@gmail.com');
+      await connectFor('ana@gmail.com', 'work@gmail.com');
       const both = await Promise.all([change(ana, await calendarId(FAMILY), {addsBookings: true}), change(ana, await calendarId('work@gmail.com'), {addsBookings: true})]);
       expect(both.map(r => r.status)).toEqual([200, 200]);
       expect(await db.connectedCalendar.count({where: {addsBookings: true}})).toBe(1);
@@ -522,7 +542,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     it('moved to another calendar connected here: not a deletion', async () => {
       calendars.set('work@gmail.com', {role: 'writer', events: new Map()});
       await setUp();
-      await connect(ana, 'work@gmail.com');
+      await connectFor('ana@gmail.com', 'work@gmail.com');
       await book(9);
       const [event] = inAna();
       calendars.get('work@gmail.com')!.events.set(event!.id, {...event!});
@@ -561,7 +581,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     it('takes the right to cancel bookings, and the calendar that has them', async () => {
       calendars.set('work@gmail.com', {role: 'writer', events: new Map()});
       await connect(ana);
-      await connect(ana, 'work@gmail.com');
+      await connectFor('ana@gmail.com', 'work@gmail.com');
       expect((await change(ana, await calendarId('work@gmail.com'), {cancelOnDelete: true})).status).toBe(409);
       const perm = await db.permission.findFirstOrThrow({where: {codename: 'site:booking:manage_own'}, select: {id: true}});
       await db.rolePermission.deleteMany({where: {permissionId: perm.id, role: {slug: 'cal-host'}}});
@@ -594,7 +614,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
       expect([res.status, res.json.calendars]).toEqual([201, [expect.objectContaining({kind: 'LINK', provider: 'icloud', label: 'Family', calendarId: null, blocks: true, addsBookings: false, unread: 0})]]);
       expect((await book(10)).status).toBe(409);
       expect((await book(12)).status).toBe(201);
-      const seen = JSON.stringify([res.json, (await ana.get('/site-api/calendars')).json, (await owner.get(`/site-api/calendars?hostId=${await userId('ana@example.test')}`)).json, await db.auditEvent.findMany({select: {meta: true, targetId: true}})]);
+      const seen = JSON.stringify([res.json, (await ana.get('/site-api/calendars')).json, (await owner.get(`/site-api/calendars?hostId=${await userId('ana@gmail.com')}`)).json, await db.auditEvent.findMany({select: {meta: true, targetId: true}})]);
       expect(seen).not.toMatch(/SECRETTOKEN|published/);
       expect((await link(ana)).status).toBe(409);
     });

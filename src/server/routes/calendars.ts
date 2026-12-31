@@ -33,7 +33,9 @@ import {ownerFor, ownerQuery} from './schedules';
  *   PATCH  /site-api/calendars/:id        {label?, blocks?, addsBookings?, cancelOnDelete?, skips?}
  *   DELETE /site-api/calendars/:id        lets it go
  * Another host's (without `manage`) is a 404. A calendar somebody else connected, or that is another person's own
- * address here, is answered exactly like one that isn't shared: nothing is said about whose it is. A link is never sent
+ * address here, is answered exactly like one that isn't shared: nothing is said about whose it is. Anybody can type a
+ * colleague's address, so without `site:schedule:manage` a host connects only the Google calendar of the address they sign
+ * in with; any other one is connected for them by who holds it. A link is a secret of its own, and is never sent
  * back, to anybody. `cancelOnDelete` lets a deletion in Google cancel bookings, so it also takes `site:booking:manage`
  * (or `_own`, for their own calendar).
  */
@@ -116,7 +118,7 @@ const calendarSelect = {
 } satisfies Prisma.ConnectedCalendarSelect;
 
 /** `full`: the calendar's address in full (its own host, and who manages every host's hours); masked for who only looks. */
-async function connectionOf(db: PrismaClient, hostId: number, full: boolean, who: Reach): Promise<CalendarConnection> {
+async function connectionOf(db: PrismaClient, hostId: number, full: boolean, anyAddress: boolean, who: Reach): Promise<CalendarConnection> {
   const key = calendarKey();
   const seen = {...servicesWhere(hostId), ...servicesOfHostSeen(who, hostId)};
   const [rows, services] = await Promise.all([
@@ -130,6 +132,7 @@ async function connectionOf(db: PrismaClient, hostId: number, full: boolean, who
     state: key.state,
     shareWith: key.state === 'ready' ? key.shareWith : null,
     secretName: CALENDAR_SECRET,
+    anyAddress,
     services,
     calendars: rows.map(r => ({
       id: r.id,
@@ -156,6 +159,11 @@ const notFound = (c: Context) => c.json(problem('not_found', 'No such host.'), 4
 const noCalendar = (c: Context) => c.json(problem('not_found', 'No such calendar.'), 404);
 const notShared = (c: Context) =>
   c.json({...problem('calendar_not_shared', 'Google won’t show us this calendar. Check the address, and that it is shared with the address above.'), fields: {calendarId: 'Not shared with us yet, or not the right address.'}}, 409);
+/** Said before anything is looked up, so it tells nothing about the address. */
+const ownOnly = (c: Context) => {
+  const words = 'You can connect only the calendar of the address this host signs in with. The site’s owner or an admin can connect another one.';
+  return c.json({...problem('calendar_own_only', words), fields: {calendarId: words}}, 409);
+};
 const full = (c: Context) => c.json(problem('too_many_calendars', `A host connects at most ${L.calendars} calendars. Disconnect one first.`), 409);
 
 const LINK_SAYS: Record<string, string> = {
@@ -179,11 +187,11 @@ async function mine(c: Context, db: PrismaClient) {
 
 /** The answer to who changed something, as the GET shows it to them. */
 async function shown(c: Context, db: PrismaClient, host: number): Promise<CalendarConnection> {
-  const [whole, reach] = await Promise.all([
-    host === (c.var as {viewer: Viewer}).viewer.id || can(c, PERMISSIONS.SCHEDULE_MANAGE),
+  const [every, reach] = await Promise.all([
+    can(c, PERMISSIONS.SCHEDULE_MANAGE),
     readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE),
   ]);
-  return connectionOf(db, host, whole, reach);
+  return connectionOf(db, host, every || host === (c.var as {viewer: Viewer}).viewer.id, every, reach);
 }
 
 const read = async (db: PrismaClient, id: number): Promise<AnyProblem | 'later' | null> => {
@@ -207,12 +215,16 @@ export const calendarRoutes = new Hono()
     if (await overLimit(c, db, {kind: 'calendar', account: c.var.viewer.id!})) return tooMany(c);
     if (calendarKey().state !== 'ready') return c.json(problem('calendar_not_set_up', 'Google Calendar isn’t turned on for this site yet.'), 409);
 
-    // Theirs only: never one a colleague connected, nor a colleague's own address.
-    const [taken, other, before] = await Promise.all([
+    // Theirs only: the address they sign in with (or any, by who manages every host's hours), never one a colleague
+    // connected, nor a colleague's own address.
+    const [every, own, taken, other, before] = await Promise.all([
+      can(c, PERMISSIONS.SCHEDULE_MANAGE),
+      db.user.findFirst({where: {id: host, email: calendarId, emailVerifiedAt: {not: null}}, select: {id: true}}),
       db.connectedCalendar.findFirst({where: {calendarId, hostId: {not: host}}, select: {id: true}}),
       db.user.findFirst({where: {email: calendarId, id: {not: host}}, select: {id: true}}),
       db.connectedCalendar.findFirst({where: {calendarId, hostId: host}, select: {id: true, syncedAt: true}}),
     ]);
+    if (!every && !own && !before) return ownOnly(c);
     if (taken || other) return notShared(c);
     const now = new Date();
     const answer = await listEvents(calendarId, now, new Date(now.getTime() + 60_000));
