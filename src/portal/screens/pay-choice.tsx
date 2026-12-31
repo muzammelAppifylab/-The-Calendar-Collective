@@ -2,7 +2,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
 import {rules} from '../../lib/rules';
-import {type PaymentChoice, type ProviderPriceItem, type ProviderStatus, WEBHOOK_EVENTS_OF} from '../../lib/provider-payments';
+import {type PaymentChoice, type ProviderName, type ProviderPriceItem, type ProviderStatus, WEBHOOK_EVENTS_OF} from '../../lib/provider-payments';
 import {parseAmount} from '../../platform/payment-providers/money';
 import {AddPrice} from '../add-price';
 import {ApiError} from '../api';
@@ -10,43 +10,59 @@ import {bookingApi} from '../booking-api';
 import {copyText, formatMoney} from '../booking-shared';
 import {paymentsQuery, pricesQuery} from '../queries';
 import {useMe, when} from '../shared';
-import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, RadioCards, useConfirm, useForm, useToast} from '../ui';
+import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, FormGroup, LoadingBlock, Notice, RadioCards, useConfirm, useForm, useToast} from '../ui';
 
 /**
- * Settings › Payments (`site:payments:manage` to change, `site:payments:view` to look: the read-only demo admin). The built-in payments are the default and are managed where the site is managed, so there
- * is nothing about them here. An app that sells must also let the owner pick their own Ezypay, Stripe or PayPal in
- * its admin (STORE-LISTING.md "Payments: the owner picks the provider"): only then the keys to add, the webhook
- * address and that provider's prices show. Key VALUES never reach this screen: only which names are set.
+ * Settings › Payments (`site:payments:manage` to change, `site:payments:view` to look: the read-only demo admin). The
+ * built-in payments are the default and are managed where the site is managed: the screen says so and asks for nothing.
+ * An app that sells must also let the owner pick their own Ezypay, Stripe or PayPal in its admin (STORE-LISTING.md
+ * "Payments: the owner picks the provider"): one closed line that names all three, with the keys to add and the webhook
+ * address inside. It opens by itself while the picked account can't take payments. Key VALUES never reach this screen:
+ * only which names are set.
  */
 
 const PLATFORM = 'Built-in payments';
 
 /** Everything about them is where the site is managed: this only says so, and whether they can take a payment yet. */
-function platformLine(catalogue: {ready: boolean; mode: 'test' | 'live' | null} | undefined, owner: boolean): string {
+function platformLine(catalogue: {ready: boolean; mode: 'test' | 'live' | null} | undefined, unknown: boolean, owner: boolean): string {
   const what = owner
-    ? 'Nothing to set up here. Prices, payments and refunds are in the dashboard where you manage this site, under Payments.'
-    : 'The site owner looks after prices, payments and refunds, in the dashboard where they manage this site.';
+    ? 'Nothing to set up here. Connect a payment company, add prices, see payments and give refunds in the dashboard where you manage this site, under Payments.'
+    : 'Nothing to set up here. The site owner looks after prices, payments and refunds, in the dashboard where they manage this site.';
+  if (unknown) return `${what} We couldn’t check just now if they are ready.`;
   if (!catalogue) return what;
-  if (!catalogue.ready) return owner ? `${what} Connect a payment company there first.` : `${what} No payment company is connected yet.`;
-  return catalogue.mode === 'live' ? `${what} Ready.` : `${what} Test cards work now.`;
+  if (!catalogue.ready) return owner ? `${what} No payment company is connected yet, so clients can’t pay online.` : `${what} No payment company is connected yet.`;
+  return catalogue.mode === 'live' ? `${what} They are ready.` : `${what} They are in test mode: only test cards work.`;
 }
+
+/** What each account is, for somebody who never heard of it. */
+const ABOUT: Record<ProviderName, string> = {
+  ezypay: 'If you already have an Ezypay account.',
+  stripe: 'If you want to use your own Stripe account directly.',
+  paypal: 'If you want to use your own PayPal account directly.',
+};
 
 function statusLine(p: ProviderStatus): string {
   if (p.liveInPreview) return 'Live keys: the Preview only takes test payments. Use the sandbox keys under Staging.';
   if (p.keyLooksWrong) return 'The secret key is not a secret key. Check what was pasted on the Secrets page.';
   if (p.modesDiffer) return 'The publishable key is of the other mode than the secret key.';
-  if (p.secrets.some(s => !s.set)) return 'Your own account. Not set up yet.';
+  const added = p.secrets.filter(s => s.set).length;
+  if (added < p.secrets.length) return added ? `${added} of ${p.secrets.length} keys added.` : 'Not set up.';
   return p.ready ? `Ready (${p.mode === 'live' ? 'live' : 'test'} mode).` : 'Not ready yet.';
 }
 
-function ProviderSetup({provider}: {provider: ProviderStatus}) {
+function ProviderSetup({provider, owner}: {provider: ProviderStatus; owner: boolean}) {
   const toast = useToast();
   const copy = async () => {
     if (await copyText(provider.webhookUrl)) toast.success('Webhook address copied.');
     else toast.danger('Copy did not work. Select the address and copy it.');
   };
   return (
-    <Card title={`Set up ${provider.name}`} description="Add each key on the app’s Secrets page twice: the sandbox value under Staging, the live value under Production. Never paste a key anywhere else.">
+    <section className="pay-setup" aria-labelledby="pay-setup-title">
+      <h4 id="pay-setup-title">Set up {provider.name}</h4>
+      <p className="muted">
+        {owner ? 'Open the Secrets page where you manage this site.' : 'Only the site owner can do this, on the Secrets page where they manage this site.'} Add each key twice: the sandbox value under Staging, the live
+        value under Production. Never paste a key anywhere else.
+      </p>
       <ul className="payments-secrets">
         {provider.secrets.map(secret => (
           <li key={secret.name}>
@@ -57,11 +73,13 @@ function ProviderSetup({provider}: {provider: ProviderStatus}) {
       <Field id="f-webhook-url" label="Webhook address" hint={`Add it in ${provider.name} with these events: ${WEBHOOK_EVENTS_OF[provider.provider].join(', ')}.`}>
         <input id="f-webhook-url" value={provider.webhookUrl} readOnly onFocus={event => event.currentTarget.select()} aria-describedby="f-webhook-url-hint" />
       </Field>
-      <Button size="sm" variant="secondary" icon="copy" onClick={() => void copy()}>
-        Copy address
-      </Button>
+      <div>
+        <Button size="sm" variant="secondary" icon="copy" onClick={() => void copy()}>
+          Copy address
+        </Button>
+      </div>
       {provider.provider === 'ezypay' && <p className="muted">After you give money back in Ezypay, press “Mark as refunded” here too: Ezypay doesn’t say if it was a part or all of it.</p>}
-    </Card>
+    </section>
   );
 }
 
@@ -167,11 +185,10 @@ export function PayChoice() {
 
   const save = useMutation({
     mutationFn: (provider: PaymentChoice) => bookingApi.pickProvider(provider),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({queryKey: ['payments']});
-      void queryClient.invalidateQueries({queryKey: ['prices']});
-      toast.success('Saved. New paid bookings use it now.');
-    },
+    onSuccess: () => toast.success('Saved. New paid bookings use it now.'),
+    // Refused too: a key was taken away meanwhile, so what the screen says is old.
+    onSettled: () =>
+      Promise.all([queryClient.invalidateQueries({queryKey: ['payments']}), queryClient.invalidateQueries({queryKey: ['prices']})]),
   });
 
   const archive = useMutation({
@@ -186,6 +203,28 @@ export function PayChoice() {
   const choice = picking ?? data?.provider ?? 'platform';
   const picked = data?.providers.find(p => p.provider === data.provider) ?? null;
   const selected = data?.providers.find(p => p.provider === choice) ?? null;
+
+  /** Switching changes what every paid service charges with, so it says what happens first. */
+  const change = () => {
+    const to = selected?.name ?? 'the built-in payments';
+    void confirm({
+      title: `Take payments with ${selected ? `your own ${to} account` : to}?`,
+      body: (
+        <>
+          New paid bookings use it at once. A service can only be paid for if its price is there too, with the same key.
+          {selected ? ' Add your prices on this screen right after.' : ''}
+          {picked ? ` Leave the ${picked.name} keys in place: payments already started still need them.` : ' Paid bookings stay paid.'}
+        </>
+      ),
+      confirmLabel: 'Switch',
+      pendingLabel: 'Switching…',
+      tone: 'primary',
+      action: async () => {
+        await save.mutateAsync(choice);
+        setPicking(null);
+      },
+    });
+  };
 
   const columns: Column<ProviderPriceItem>[] = [
     {key: 'name', header: 'Name', cell: p => p.name},
@@ -219,7 +258,7 @@ export function PayChoice() {
 
   return (
     <>
-      <Card title="How you get paid" description={!data ? 'Built-in payments, or your own account.' : picked ? `With your own ${picked.name} account.` : 'With the built-in payments.'}>
+      <Card title="How you get paid" description={!data ? undefined : picked ? `Clients pay with your own ${picked.name} account.` : 'Clients pay with the built-in payments.'}>
         {!data ? (
           error ? (
             <ErrorNote error={error} />
@@ -227,38 +266,26 @@ export function PayChoice() {
             <LoadingBlock rows={2} />
           )
         ) : (
-          <div className="form-stack">
-            <RadioCards
-              legend="Clients pay with"
-              name="payment-provider"
-              value={choice}
-              onChange={setPicking}
-              columns={2}
-              options={[
-                {value: 'platform' as PaymentChoice, title: PLATFORM, description: platformLine(data.provider === 'platform' ? prices.data : undefined, owner), disabled: !canManage},
-                // Any can be looked at; Save waits until its keys are all set.
-                ...data.providers.map(p => ({value: p.provider as PaymentChoice, title: p.name, description: statusLine(p), disabled: !canManage})),
-              ]}
-            />
-            {save.error && <ErrorNote error={save.error} />}
-            {selected && !selected.ready && choice !== data.provider && <p className="muted">Set up {selected.name} below first. Then you can save.</p>}
-            {canManage && choice !== data.provider && (
-              <div>
-                <Button pending={save.isPending} pendingLabel="Saving…" disabled={choice !== 'platform' && !selected?.ready} onClick={() => save.mutate(choice)}>
-                  Save
-                </Button>
-              </div>
+          <div className="form-stack pay-choice">
+            {picked ? (
+              picked.ready ? (
+                <p className="muted">{statusLine(picked)} Payments and refunds are in your {picked.name} account.</p>
+              ) : (
+                <Notice tone="warning" title={picked.mode ? `${picked.name} is missing a key` : 'Clients can’t pay online right now'}>
+                  {picked.secrets.some(s => s.set) ? statusLine(picked) : 'Its keys are missing.'} {picked.mode ? 'A payment may not reach its booking.' : ''} Fix the {picked.name} keys below, or go back to the built-in payments.
+                </Notice>
+              )
+            ) : (
+              <p className="muted">{platformLine(prices.data, Boolean(prices.error), owner)}</p>
             )}
 
-            {!owner && data.provider === 'platform' && choice === 'platform' && (
+            {!owner && !picked && (
               <p className="field-hint">
                 <AddPrice />
               </p>
             )}
 
-            {selected && <ProviderSetup provider={selected} />}
-
-            {picked && choice === picked.provider && (
+            {picked && (
               <Card
                 title={`${picked.name} prices`}
                 description="One-time prices a service can charge. Tick them on the service, under Payment."
@@ -284,6 +311,34 @@ export function PayChoice() {
                 />
               </Card>
             )}
+
+            <FormGroup
+              title={picked ? 'Change how clients pay' : 'Use my own Ezypay, Stripe or PayPal account instead'}
+              summary={picked ? `${picked.name} keys, or another way to be paid.` : 'Advanced. Most sites don’t need this.'}
+              invalid={Boolean(picked && !picked.ready)}>
+              <p className="muted">This is separate from the built-in payments: what you connected there does not show here. A site uses one of them at a time.</p>
+              <RadioCards
+                legend="Clients pay with"
+                name="payment-provider"
+                value={choice}
+                onChange={setPicking}
+                columns={2}
+                options={[
+                  {value: 'platform' as PaymentChoice, title: PLATFORM, description: 'Recommended. No keys to copy.', disabled: !canManage},
+                  // Any can be looked at; Save waits until its keys are all set.
+                  ...data.providers.map(p => ({value: p.provider as PaymentChoice, title: p.name, description: `${ABOUT[p.provider]} ${statusLine(p)}`, disabled: !canManage})),
+                ]}
+              />
+              {selected && <ProviderSetup provider={selected} owner={owner} />}
+              {canManage && choice !== data.provider && (
+                <div className="pay-save">
+                  <Button disabled={Boolean(selected && !selected.ready)} onClick={change}>
+                    Save
+                  </Button>
+                  {selected && !selected.ready && <span className="muted">Add the {selected.name} keys first. Until then nothing changes.</span>}
+                </div>
+              )}
+            </FormGroup>
           </div>
         )}
       </Card>

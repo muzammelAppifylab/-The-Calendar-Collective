@@ -69,9 +69,10 @@ the brand styles (`src/styles/`, `src/components/home/`, `src/components/ui/`), 
 A paid booking that is cancelled is flagged "Refund owed" in the dashboard; the owner refunds it in the payment provider.
 
 **Payments: the owner picks the provider.** There is no payments screen here: the site's built-in payments are the default, and their
-prices, payments and refunds are in the dashboard where the site is managed. One closed line, **Settings › How you get
-paid** (`site:payments:manage`; the read-only demo role can open it), lets the owner switch to the owner's own **Ezypay**,
-**Stripe** or **PayPal** account. Choose one to see its setup: the names of the keys still missing on the app's Secrets page (sandbox
+prices, payments and refunds are in the dashboard where the site is managed. **Settings › Payments** says so and asks for
+nothing. One closed line there, "Use my own Ezypay, Stripe or PayPal account instead" (`site:payments:manage`; the read-only
+demo role can open it), lets the owner switch to the owner's own **Ezypay**, **Stripe** or **PayPal** account. It is separate from
+what is connected in the built-in payments, and a site uses one of them at a time. Choose one to see its setup: the names of the keys still missing on the app's Secrets page (sandbox
 values under Staging, live ones under Production) and the webhook address to paste at the provider (`<site>/site-api/payment-webhooks/<provider>`). Then add one-time prices there (a key, a
 name, an amount); an appointment's payment plans charge them by key, so the same key at another provider keeps an
 appointment selling after a switch. The amount always comes from the stored price, and every payment is re-read
