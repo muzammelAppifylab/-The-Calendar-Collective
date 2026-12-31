@@ -22,6 +22,9 @@ const DAY = 86_400_000;
 /** Steps of one repeating event, and busy times of a file, at most. */
 const STEPS_MAX = 20_000;
 const EVENTS_MAX = 20_000;
+/** Work on the repeating events of one file, in `costOf`, and days a rule may name: a made-up file can't keep the server busy. */
+const FILE_WORK = 1_000_000;
+const RULE_DAYS_MAX = 60;
 const LONGEST_DAYS = 400;
 
 interface Prop {
@@ -222,10 +225,12 @@ function ruleOf(value: string): Rule | null {
   if (!['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(freq)) return null;
   const whole = (raw: string | undefined, lo: number, hi: number): number[] | null => {
     if (raw === undefined) return [];
-    const list = raw.split(',').map(Number);
+    const list = [...new Set(raw.split(','))].map(Number);
     return list.every(x => Number.isInteger(x) && x !== 0 && x >= lo && x <= hi) ? list : null;
   };
-  const byDay = (parts.get('BYDAY') ?? '').split(',').filter(Boolean).map(raw => {
+  const days = [...new Set((parts.get('BYDAY') ?? '').split(','))].filter(Boolean);
+  if (days.length > RULE_DAYS_MAX) return null;
+  const byDay = days.map(raw => {
     const m = /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/.exec(raw);
     return m ? {n: Number(m[1] ?? 0), day: WEEKDAYS.indexOf(m[2]!)} : null;
   });
@@ -265,6 +270,9 @@ function monthDates(year: number, month: number, rule: Rule, own: number): strin
   return own <= length ? [span[own - 1]!] : [];
 }
 
+/** About how much working out one period takes: the days looked at, for each day named. */
+const costOf = (rule: Rule) => ({DAILY: 1, WEEKLY: 2, MONTHLY: 10, YEARLY: 40})[rule.freq] * Math.max(1, rule.freq === 'DAILY' || rule.freq === 'WEEKLY' ? 1 : rule.byDay.length);
+
 /** The dates one period (day, week, month, year) of the rule gives, in order. */
 function periodDates(start: string, rule: Rule, index: number): string[] | null {
   const [y, m, d] = start.split('-').map(Number) as [number, number, number];
@@ -297,9 +305,9 @@ function periodDates(start: string, rule: Rule, index: number): string[] | null 
 
 /**
  * The wall-clock starts of a rule from `lo` to `hi` (ms of the flat clock), the event's own start first. UNTIL as a
- * moment in UTC is the caller's (`untilUtc`); as a date or a floating time it is compared here. Throws past STEPS_MAX.
+ * moment in UTC is the caller's (`untilUtc`); as a date or a floating time it is compared here. Throws past STEPS_MAX, or once the file's `work` is used up.
  */
-function* occurrences(start: Local, rule: Rule, lo: number, hi: number): Generator<Local> {
+function* occurrences(start: Local, rule: Rule, lo: number, hi: number, work = {left: FILE_WORK}): Generator<Local> {
   const until = rule.until ? localOf(rule.until)! : null;
   const last = until && !until.utc ? (until.dateOnly ? flat({date: until.date, sec: 86_399}) : flat(until)) : Infinity;
   const days = {DAILY: 1, WEEKLY: 7, MONTHLY: 31, YEARLY: 366}[rule.freq] * rule.interval;
@@ -307,12 +315,13 @@ function* occurrences(start: Local, rule: Rule, lo: number, hi: number): Generat
   // Without a COUNT what is long past needn't be walked through.
   let index = rule.count ? 0 : Math.max(0, Math.floor((lo - flat(start)) / (days * DAY)) - 1);
   let steps = 0;
+  const cost = costOf(rule);
   if (index === 0) {
     count = 1;
     yield start;
   }
   for (; ; index++) {
-    if (++steps > STEPS_MAX) throw new Error('too many');
+    if (++steps > STEPS_MAX || (work.left -= cost) < 0) throw new Error('too many');
     const dates = periodDates(start.date, rule, index);
     if (!dates) return;
     for (const date of dates) {
@@ -376,6 +385,7 @@ export function readIcs(text: string, from: Date, to: Date, zone: string): IcsRe
   const floating: Zone = (said && zoneOf(said, own, {kind: 'utc'})) || {kind: 'iana', name: zone};
   const [lo, hi] = [from.getTime(), to.getTime()];
   const events: IcsEvent[] = [];
+  const work = {left: FILE_WORK};
   let unread = 0;
 
   // Changed or cancelled single dates of a repeating event, by the moment they stood for.
@@ -454,7 +464,7 @@ export function readIcs(text: string, from: Date, to: Date, zone: string): IcsRe
     };
     try {
       if (rule) {
-        for (const l of occurrences(start, rule, lo - span, hi + 2 * DAY)) {
+        for (const l of occurrences(start, rule, lo - span, hi + 2 * DAY, work)) {
           if (flat(l) < lo - span) continue;
           // A whole-day event with an UNTIL in UTC (Google writes these) ends on that day.
           if (start.wholeDay ? flat({date: l.date, sec: 0}) > untilUtc : instant(l, start.zone) > untilUtc) break;

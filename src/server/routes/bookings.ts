@@ -75,6 +75,7 @@ import {claimCookie, claimedBooking} from '../claims';
 import {answerIn, answerWith, bookingLanguage, english, localeOf} from '../client-language';
 import {sayYes} from '../consents';
 import {keepNewsTick} from '../news-link';
+import {noRoom} from '../no-room';
 import {needsApproval} from '../../lib/approval';
 import {formatMoney} from '../../lib/format';
 import {isLang, languageOf, offered, offeredOne, SOURCE} from '../../lib/i18n/languages';
@@ -1899,6 +1900,7 @@ const joinSelect = {
   id: true,
   status: true,
   startsAt: true,
+  endsAt: true,
   timezone: true,
   locale: true,
   userId: true,
@@ -1923,15 +1925,19 @@ async function joinAnswer(c: Context, row: Prisma.BookingGetPayload<{select: typ
   // A guest joins as themselves (their own participant id), never as the invitee.
   const name = guest ? 'Guest' : [row.firstName, row.lastName].filter(Boolean).join(' ') || 'Guest';
   const participant = guest ? `guest-${row.id}-${guest.position}` : row.userId ? `user-${row.userId}` : `booking-${row.id}`;
+  // Past its end, no link means it is over: the platform says "not live" for an ended room too, and refuses one the host closed.
+  const over = () => c.json({...problem('meeting_over', 'This session has ended.'), ...language}, 410);
+  const past = row.endsAt <= new Date();
   let link: Awaited<ReturnType<typeof meetingLink>>;
   try {
     link = await meetingLink(c.req.url, meeting, {id: participant, name: name.slice(0, 80)}, 'attendee');
   } catch {
+    if (past) return over();
     return c.json({...problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), ...language}, 503);
   }
   if (link.ok) return c.json({url: link.data.url, expiresAt: link.data.expiresAt});
+  if (past || link.code === 'E_MEETING_OVER') return over();
   if (link.code === 'E_MEETING_NOT_LIVE') return c.json({...problem('not_live', 'The session hasn’t started yet.'), startsAt: row.startsAt.toISOString(), timezone: row.timezone, ...language}, 409);
-  if (link.code === 'E_MEETING_OVER') return c.json({...problem('meeting_over', 'This session has ended.'), ...language}, 410);
   return c.json({...problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), ...language}, 503);
 }
 
@@ -3567,5 +3573,8 @@ export const bookingRoutes = new Hono()
     if (started.code === 'E_MEETING_MINUTES_OUT') return c.json(problem('minutes_out', 'This month’s meeting minutes are used up. Add minutes on the dashboard’s Plugins → Meetings page.'), 409);
     if (started.code === 'E_MEETING_NEEDS_PACKAGE') return c.json(problem('needs_package', 'Add a meetings package on the dashboard’s Plugins → Meetings page.'), 409);
     if (started.code === 'E_MEETING_OVER') return c.json(problem('meeting_over', 'This session has ended.'), 410);
+    if (started.code === 'E_MEETINGS_NOT_AVAILABLE') {
+      return c.json(problem('needs_package', (await noRoom(c.req.url)) ?? 'Online meetings aren’t turned on for this site yet.'), 409);
+    }
     return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
   });

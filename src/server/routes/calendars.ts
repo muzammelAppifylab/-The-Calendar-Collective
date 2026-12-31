@@ -294,6 +294,8 @@ export const calendarRoutes = new Hono()
     if (!found) return noCalendar(c);
     const host = found.hostId;
     const takes = v.addsBookings === true && !found.addsBookings;
+    // These two read the calendar again or rewrite its bookings.
+    if ((takes || (v.blocks === true && !found.blocks)) && (await overLimit(c, db, {kind: 'calendar', account: me}))) return tooMany(c);
     if (takes && (found.kind !== 'GOOGLE' || !found.canWrite || found.problem)) {
       return c.json(problem('calendar_read_only', 'Bookings can’t be added to this calendar. Share it with “Make changes and see event details” first.'), 409);
     }

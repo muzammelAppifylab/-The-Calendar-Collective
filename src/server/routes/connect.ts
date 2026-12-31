@@ -6,13 +6,13 @@ import {CONNECT_LIMITS as L} from '../../lib/instant';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import {meetingUsage} from '../../platform/meetings';
 import {isBlocked} from '../blocked';
 import {answerIn, localeOf} from '../client-language';
 import {anybodyThere, askNow, connectMine, connectPage, connectPath, hostChannel, hostsThere, lockRequest, requestChannel, requestIdOf, setPresence, tellChannels} from '../connect';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects, runBookingEffects} from '../effects';
 import {emailRefusal} from '../../lib/booking-page';
+import {noRoom} from '../no-room';
 import {PERMISSIONS} from '../permissions';
 import {isTimeZone} from '../slots';
 import {forStaff, onlyHost, outsideHours} from '../staff-bookings';
@@ -49,15 +49,6 @@ const onBody = validator('json', (value, c) => {
   const on = (value as {on?: unknown} | null)?.on;
   return typeof on === 'boolean' ? {on} : c.json(invalid({on: 'Say whether you are available.'}), 422);
 });
-
-/** Why a meeting can't start now, in the owner's words; null = it can, or the platform didn't say. */
-async function noRoom(requestUrl: string): Promise<string | null> {
-  const usage = await meetingUsage(requestUrl).catch(() => null);
-  if (!usage?.ok || (usage.data.available && !usage.data.blocked)) return null;
-  return usage.data.blocked === 'trial' || usage.data.blocked === 'needs_app_plan'
-    ? 'Online meetings start working once this app is on a paid plan.'
-    : 'Online meetings need a meetings package. The owner adds it in the dashboard where they manage this site, under Plugins, Meetings.';
-}
 
 export const connectRoutes = new Hono()
   .get('/available', withDb, async c => {

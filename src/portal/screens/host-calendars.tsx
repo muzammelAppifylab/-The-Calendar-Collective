@@ -170,7 +170,7 @@ function LinkDrawer({open, onClose, hostId, onDone}: {open: boolean; onClose: ()
         <Field id="f-link" label="Calendar link" error={form.error('link')} hint="It opens your calendar for anybody who has it, so we never show it again. In your calendar’s settings, look for “secret address”, “public calendar”, “publish” or “share by link”, and copy the ICS link.">
           <input {...form.field('link')} type="url" autoComplete="off" spellCheck={false} maxLength={1000} placeholder="https://" />
         </Field>
-        <Field id="f-label" label="Name" optional error={form.error('label')} hint="Only you see it, like “Family”.">
+        <Field id="f-label" label="Name" optional error={form.error('label')} hint="Like “Family”. Clients never see it; the site’s admins can.">
           <input {...form.field('label')} maxLength={L.calendarLabel} autoComplete="off" />
         </Field>
         <p className="muted">It is read again every 15 minutes. The calendar itself may take longer to put a new event in its link: some take hours.</p>
@@ -229,7 +229,7 @@ function SettingsDrawer({calendar, services, mayCancel, onClose, onDone}: {calen
         </>
       }>
       <div className="form-stack">
-        <Field id="f-label" label="Name" optional error={form.error('label')} hint="Only you see it, like “Family” or “Work”.">
+        <Field id="f-label" label="Name" optional error={form.error('label')} hint="Like “Family” or “Work”. Clients never see it; the site’s admins can.">
           <input {...form.field('label')} maxLength={L.calendarLabel} autoComplete="off" />
         </Field>
         <Checkbox label="Block my times" description="Nobody can book you while something is in this calendar." checked={blocks} onChange={setBlocks} />

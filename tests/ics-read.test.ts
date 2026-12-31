@@ -180,3 +180,27 @@ describe('cleanLink', () => {
     expect(cleanLink('https://calendar.google.com/calendar/ical/a/public/basic.ics?next=https://evil.test#x')?.url).toBe('https://calendar.google.com/calendar/ical/a/public/basic.ics');
   });
 });
+
+describe('a file made to keep the server busy', () => {
+  it('a rule that names the same days a hundred thousand times is read like one that names them once', () => {
+    const rule = (days: string) => file(...event('DTSTART:20270104T090000Z', 'DTEND:20270104T100000Z', `RRULE:FREQ=MONTHLY;BYDAY=${days};COUNT=4`));
+    const began = Date.now();
+    expect(read(rule(Array(100_000).fill('1MO').join(',')))).toEqual(read(rule('1MO')));
+    expect(Date.now() - began).toBeLessThan(2_000);
+  });
+
+  it('a rule that names too many different days is not worked out: its first date blocks, the rest is counted', () => {
+    const days = Array.from({length: 53}, (_, i) => [`${i + 1}MO`, `-${i + 1}TU`]).flat();
+    expect(read(file(...event('DTSTART:20270104T090000Z', 'DTEND:20270104T100000Z', `RRULE:FREQ=YEARLY;BYDAY=${days.join(',')}`)))).toEqual({unread: 1, times: ['2027-01-04T09:00/2027-01-04T10:00']});
+  });
+
+  it('thousands of costly events end in time, and an ordinary one before them still blocks', () => {
+    const days = Array.from({length: 53}, (_, i) => `${i + 1}MO`).join(',');
+    const costly = Array.from({length: 3000}, () => event('DTSTART:19000101T090000Z', 'DTEND:19000101T100000Z', `RRULE:FREQ=YEARLY;BYDAY=${days};COUNT=1000000`)).flat();
+    const began = Date.now();
+    const r = read(file(...event('DTSTART:20270310T090000Z', 'DTEND:20270310T100000Z'), ...costly));
+    expect(Date.now() - began).toBeLessThan(5_000);
+    expect(r.times).toContain('2027-03-10T09:00/2027-03-10T10:00');
+    expect(r.unread).toBeGreaterThan(2_900);
+  });
+});

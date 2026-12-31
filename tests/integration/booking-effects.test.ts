@@ -401,6 +401,27 @@ describe.skipIf(!DATABASE_URL)('booking effects (integration, real Postgres)', (
     expect(meetingCalls.filter(c => c.path.endsWith('/links'))).toHaveLength(3);
   });
 
+  it('joining after the end: “This session has ended”, never “not started” or “try again”, whatever the platform answers', async () => {
+    expect((await new Browser(app, '198.51.100.31').post('/site-api/bookings', guest())).status).toBe(201);
+    const {id} = await bookingOf('maria@example.test');
+    const {token} = confirmation('maria@example.test');
+    const visitor = new Browser(app, '198.51.100.32');
+    const join = () => visitor.get(`/site-api/bookings/by-token/${token}/join`);
+    const now = Date.now();
+    await db.booking.update({where: {id}, data: {startsAt: new Date(now - 60 * 60_000), endsAt: new Date(now - 30 * 60_000)}});
+    // The platform answers an ended meeting as "not live"; one it still holds as live can't be opened any more.
+    const ended = await join();
+    expect(ended.status).toBe(410);
+    expect(ended.json.error).toBe('meeting_over');
+    meetingMode.current = 'down';
+    const down = await join();
+    expect(down.status).toBe(410);
+    expect(down.json.error).toBe('meeting_over');
+    // Not over yet: a platform that doesn't answer is said as it is.
+    await db.booking.update({where: {id}, data: {endsAt: new Date(now + 30 * 60_000)}});
+    expect((await join()).status).toBe(503);
+  });
+
   it('starting a meeting: its host only (another staff member 403, a member 403), the host’s own link', async () => {
     expect((await new Browser(app, '198.51.100.10').post('/site-api/bookings', guest())).status).toBe(201);
     const {id} = await bookingOf('maria@example.test');
