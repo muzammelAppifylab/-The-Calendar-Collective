@@ -82,6 +82,13 @@ Almost all new options are off until the owner turns them on, so a simple busine
 - The Payments screen is gone. Prices, payments and refunds are in the dashboard where the site is managed. Settings keeps one closed line, "How you get paid", for an owner who wants their own Ezypay, Stripe or PayPal account.
 - The shared demo account can't change its own name, password or sign-in.
 
+## 31 December: one way to get paid, and no guessing
+
+- Settings › Payments first says how clients pay now. With the built-in payments there is nothing to set up there: prices, payments and refunds stay in the dashboard where the site is managed.
+- "Use my own Ezypay, Stripe or PayPal account instead" is one closed line for the few owners who want it. The keys and the webhook address are inside.
+- If the owner's own account loses a key, the screen says at once that clients can't pay online, and opens the part that fixes it.
+- Switching asks first, and says what happens to prices and to payments already started.
+
 ## What is left before owners get it
 
 1. Try it on a real site: a real payment, email, online meeting and Google calendar. So far it has only run on a test copy.

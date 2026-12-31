@@ -28,13 +28,21 @@ const own = (provider: ProviderName, name: string, set = false) => ({
 const PAYMENTS: PaymentsSettings = {provider: 'platform', providers: [own('ezypay', 'Ezypay'), own('stripe', 'Stripe'), own('paypal', 'PayPal')], prices: [], canManage: true};
 const ADMIN: Partial<Abilities> = {manageBookingSettings: true, seeSetup: true, managePayments: true, seePayments: true};
 
-async function open(path: string, {on = [], payments = PAYMENTS, abilities = ADMIN}: {on?: Extra[]; payments?: PaymentsSettings; abilities?: Partial<Abilities>} = {}) {
+type Catalogue = {ready: boolean; mode: 'test' | 'live' | null};
+type Opened = {on?: Extra[]; payments?: PaymentsSettings; abilities?: Partial<Abilities>; owner?: boolean; catalogue?: Catalogue};
+/** The one closed line, and what shows without opening it. */
+const parts = (html: string) => {
+  const [before = '', rest = ''] = html.split('<details class="form-group"');
+  return {before, tag: rest.slice(0, rest.indexOf('>')), summary: rest.slice(0, rest.indexOf('</summary>')), inside: rest.slice(rest.indexOf('</summary>'), rest.indexOf('</details>'))};
+};
+
+async function open(path: string, {on = [], payments = PAYMENTS, abilities = ADMIN, owner = false, catalogue = {ready: false, mode: null}}: Opened = {}) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', {status: 500})));
   const queryClient = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity}}});
-  queryClient.setQueryData(['me'], {viewer: {state: 'user', id: 1, name: 'Ada'}, roles: ['admin'], abilities});
+  queryClient.setQueryData(['me'], {viewer: {state: 'user', id: 1, name: 'Ada', platformOwner: owner}, roles: ['admin'], abilities});
   queryClient.setQueryData(['booking-settings', 'extras'], {on});
   queryClient.setQueryData(['payments'], payments);
-  queryClient.setQueryData(['prices'], {prices: [], ready: false, mode: null});
+  queryClient.setQueryData(['prices'], {prices: [], ...catalogue});
   const router = createRouter({routeTree, basepath: '/dashboard', history: createMemoryHistory({initialEntries: [`/dashboard${path}`]}), context: {queryClient}});
   await router.load();
   const away = (router as unknown as {_serverResult?: {redirect?: Response}})._serverResult?.redirect;
@@ -62,14 +70,64 @@ describe('how the site is paid', () => {
     for (const text of ['SECRET_KEY', 'Webhook address', 'New price']) expect(html, text).not.toContain(text);
   });
 
+  it('the built-in payments ask for nothing: every other choice is behind one closed line that names all three', async () => {
+    const {before, tag, summary, inside} = parts((await open('/settings?tab=payments', {owner: true, catalogue: {ready: true, mode: 'test'}})).html);
+    expect(before).toContain('Clients pay with the built-in payments.');
+    expect(before).toContain('Nothing to set up here.');
+    expect(before).toContain('only test cards work');
+    expect(before).not.toContain('type="radio"');
+    expect(tag).not.toContain('open');
+    // The store's reviewer finds the choice without opening anything.
+    expect(summary).toContain('Use my own Ezypay, Stripe or PayPal account instead');
+    expect(inside.match(/type="radio"/g)).toHaveLength(4);
+    // PayPal can be connected in the built-in payments and still be "Not set up" here.
+    expect(inside).toContain('what you connected there does not show here');
+    expect(inside).not.toContain('Save');
+  });
+
+  it('says whether the built-in payments can take a payment, to the owner and to an admin', async () => {
+    const line = async (owner: boolean, catalogue: Catalogue) => parts((await open('/settings?tab=payments', {owner, catalogue})).html).before;
+    expect(await line(true, {ready: false, mode: null})).toContain('No payment company is connected yet, so clients can’t pay online.');
+    expect(await line(true, {ready: true, mode: 'live'})).toContain('They are ready.');
+    const admin = await line(false, {ready: true, mode: 'live'});
+    expect(admin).toContain('The site owner looks after prices, payments and refunds');
+    expect(admin).toContain('Only the site owner can add a price.');
+  });
+
+  it('a picked account that lost a key says so at once, and its keys are open', async () => {
+    const lost = {...own('stripe', 'Stripe'), secrets: [{name: 'STRIPE_SECRET_KEY', set: false}, {name: 'STRIPE_WEBHOOK_SECRET', set: true}]};
+    const providers = [own('ezypay', 'Ezypay'), lost, own('paypal', 'PayPal')];
+    const {before, tag, inside} = parts((await open('/settings?tab=payments', {payments: {...PAYMENTS, provider: 'stripe', providers}})).html);
+    expect(before).toContain('Clients can’t pay online right now');
+    expect(before).toContain('1 of 2 keys added.');
+    expect(tag).toContain('open');
+    expect(inside).toContain('STRIPE_SECRET_KEY');
+    // Only the webhook's key is missing: payments start, but may not reach their booking.
+    const deaf = {...lost, mode: 'test' as const, secrets: [{name: 'STRIPE_SECRET_KEY', set: true}, {name: 'STRIPE_WEBHOOK_SECRET', set: false}]};
+    const half = parts((await open('/settings?tab=payments', {payments: {...PAYMENTS, provider: 'stripe', providers: [providers[0]!, deaf, providers[2]!]}})).html);
+    expect(half.before).toContain('Stripe is missing a key');
+    expect(half.before).not.toContain('can’t pay online');
+  });
+
+  it('somebody who may only look can’t choose or add a price', async () => {
+    const providers = [own('ezypay', 'Ezypay'), own('stripe', 'Stripe', true), own('paypal', 'PayPal')];
+    const {html} = await open('/settings?tab=payments', {payments: {...PAYMENTS, provider: 'stripe', providers, canManage: false}, abilities: {seePayments: true}});
+    expect(html.match(/<input[^>]*type="radio"[^>]*>/g)!.every(input => input.includes('disabled'))).toBe(true);
+    expect(html).not.toContain('New price');
+  });
+
   it('the old link to that part of Settings opens its tab', async () => {
     expect((await open('/settings#get-paid')).at).toBe('/settings?tab=payments');
   });
 
   it('the owner’s own provider shows its keys, its webhook address and its prices', async () => {
     const {html} = await open('/settings?tab=payments', {payments: {...PAYMENTS, provider: 'stripe', providers: [own('ezypay', 'Ezypay'), own('stripe', 'Stripe', true), own('paypal', 'PayPal')]}});
-    for (const text of ['With your own Stripe account.', 'STRIPE_SECRET_KEY', 'payment-webhooks/stripe', 'Stripe prices', 'New price']) expect(html, text).toContain(text);
+    for (const text of ['Clients pay with your own Stripe account.', 'STRIPE_SECRET_KEY', 'payment-webhooks/stripe', 'Stripe prices', 'New price']) expect(html, text).toContain(text);
     expect(html).not.toContain('EZYPAY_SECRET_KEY');
+    // Working: the prices show, the keys stay behind the closed line.
+    expect(parts(html).before).toContain('Stripe prices');
+    expect(parts(html).before).not.toContain('STRIPE_SECRET_KEY');
+    expect(parts(html).tag).not.toContain('open');
   });
 
   it('somebody who may not see payments has no such tab; somebody with only that has it', async () => {

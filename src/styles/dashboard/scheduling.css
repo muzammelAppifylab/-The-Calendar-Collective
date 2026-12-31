@@ -929,6 +929,38 @@
   overflow-wrap: anywhere;
 }
 
+.pay-choice {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pay-choice :is(p.muted, p.field-hint) {
+  margin: 0;
+}
+
+.pay-choice .form-group-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pay-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.pay-setup :is(h4, p, .payments-secrets) {
+  margin: 0;
+}
+
+.pay-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 /* Google Calendar on Availability (src/portal/screens/google-calendar.tsx). */
 .calendar-steps {
   display: grid;

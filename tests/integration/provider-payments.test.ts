@@ -908,4 +908,50 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     const order = JSON.parse(callsTo(PAYPAL, 'POST').find(c => c.path === '/v2/checkout/orders')!.body) as {purchase_units: {amount: {value: string}}[]};
     expect(order.purchase_units[0]!.amount.value).toBe('45.00');
   });
+
+  it('the picked account loses its key: nobody is charged, the screen knows, and going back to the built-in payments works', async () => {
+    await sellWith('stripe');
+    delete vars.STRIPE_SECRET_KEY;
+    const read = await owner.get('/site-api/payments');
+    expect(read.json.provider).toBe('stripe');
+    expect((read.json.providers as {provider: string}[]).find(p => p.provider === 'stripe')).toMatchObject({ready: false, mode: null});
+    expect((await new Browser(app, '203.0.113.78').get('/site-api/payments/selling')).json).toEqual({provider: 'stripe', prices: []});
+    // Refused before a time is held or anybody is asked for money: never a free booking.
+    const refused = await book(member);
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.json.checkout).toBeUndefined();
+    expect(callsTo(STRIPE)).toHaveLength(0);
+    expect(await db.booking.count({where: {status: 'CONFIRMED'}})).toBe(0);
+    // No price can be made there, and picking it again is refused.
+    expect((await owner.post('/site-api/payments/prices', {key: 'late-1', name: 'Late', amount: '5', currency: 'USD', requestKey: 'rk-lost-0123456789'})).status).toBe(409);
+    expect((await owner.request('PUT', '/site-api/payments', {provider: 'stripe'})).status).toBe(409);
+    expect((await owner.request('PUT', '/site-api/payments', {provider: 'platform'})).status).toBe(200);
+    const paid = await book(member);
+    expect(paid.status).toBe(201);
+    expect(fake.platformCheckouts).toBe(1);
+    expect(callsTo(STRIPE)).toHaveLength(0);
+  });
+
+  it('a payment already started still confirms after the owner switches back to the built-in payments', async () => {
+    await sellWith('stripe');
+    expect((await book(member)).status).toBe(201);
+    const id = await lastBookingId();
+    const session = [...fake.stripeSessions.values()][0]!;
+    expect((await owner.request('PUT', '/site-api/payments', {provider: 'platform'})).status).toBe(200);
+    Object.assign(session, {status: 'complete', paid: true});
+    const event = await stripeEvent('checkout.session.completed', {id: session.id, payment_status: 'paid'});
+    expect((await postWebhook('stripe', event.raw, event.headers)).status).toBe(200);
+    expect((await bookingOf(id)).status).toBe('CONFIRMED');
+  });
+
+  it('nobody signed out, and no other site, can change how the site is paid', async () => {
+    setKeys('stripe');
+    const anon = new Browser(app, '203.0.113.79');
+    expect((await anon.get('/site-api/payments')).status).toBe(401);
+    expect([401, 403]).toContain((await anon.request('PUT', '/site-api/payments', {provider: 'stripe'})).status);
+    // The owner's own cookies, sent from another site or without the token: refused.
+    expect((await owner.request('PUT', '/site-api/payments', {provider: 'stripe'}, {origin: 'https://evil.example', 'sec-fetch-site': 'cross-site'})).status).toBe(403);
+    expect((await owner.request('PUT', '/site-api/payments', {provider: 'stripe'}, {'x-csrf-token': ''})).status).toBe(403);
+    expect(await db.providerSettings.count()).toBe(0);
+  });
 });
