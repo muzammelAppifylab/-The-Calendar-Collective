@@ -246,6 +246,7 @@ export const pages: Same<typeof source> = {
   'manage.cancelNo': 'বুকিং রেখে দিন',
   'manage.unpaid': 'এই বুকিংয়ের টাকা এখনো পাওয়া যায়নি। পেমেন্ট হয়ে গেলেই বুকিং নিশ্চিত হবে।',
   'manage.isCancelled': 'এই বুকিংটি বাতিল হয়েছে।',
+  'manage.refund': 'আপনার টাকা ফেরত দেওয়া হবে।',
   'manage.bookAgain': 'অন্য সময় বুক করুন',
   'manage.moveYes': 'নতুন সময় নিশ্চিত করুন',
   'manage.moveNo': 'আগের সময় রাখুন',

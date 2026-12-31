@@ -5,7 +5,7 @@ import {BOOKING_LIMITS as L, type LocationKind, type MyBooking} from '../../lib/
 import {bookingApi} from '../booking-api';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
 import {myBookingsQuery, myPackagesQuery} from '../queries';
-import {Badge, Button, buttonClass, Card, EmptyState, ErrorNote, LoadingBlock, LoadMore, Notice, PageHeader, Tabs, useConfirm, useToast} from '../ui';
+import {Badge, Button, buttonClass, Card, EmptyState, ErrorNote, Icon, LoadingBlock, LoadMore, Notice, PageHeader, Tabs, useConfirm, useToast} from '../ui';
 import {MyGuests} from './booking-guests';
 import {MoveMyBooking} from './move-my-booking';
 
@@ -81,16 +81,19 @@ export function MyBookings() {
       void confirm({
         title: `Let go of ${b.appointment.title}?`,
         body: `${formatWhen(b.startsAt)}. It isn’t paid for yet. The time opens up for others.`,
+        cancelLabel: 'Keep it',
         confirmLabel: 'Let it go',
         pendingLabel: 'Letting go…',
         action: () => cancel.mutateAsync({id: b.id, reason: ''}),
       }).then(ok => ok && toast.success(`${b.appointment.title} is let go.`));
       return;
     }
+    const refund = b.refund === 'if_cancelled' ? ' Your payment will be refunded.' : '';
     if (b.status === 'PENDING_APPROVAL') {
       void confirm({
         title: `Take back your request for ${b.appointment.title}?`,
-        body: `${formatWhen(b.startsAt)}. The host is told, and doesn’t have to answer any more.`,
+        body: `${formatWhen(b.startsAt)}. The host is told, and doesn’t have to answer any more.${refund}`,
+        cancelLabel: 'Keep my request',
         confirmLabel: 'Take it back',
         pendingLabel: 'Taking it back…',
         action: () => cancel.mutateAsync({id: b.id, reason: ''}),
@@ -102,22 +105,34 @@ export function MyBookings() {
       title: `Cancel ${b.appointment.title}?`,
       body: (
         <>
-          {`${formatWhen(b.startsAt)}. The time opens up for others, and the host is told.`}
+          {`${formatWhen(b.startsAt)}. The time opens up for others, and the host is told.${refund}`}
           <span className="field">
             <label htmlFor="my-cancel-reason">Reason (optional, the host sees it)</label>
             <textarea id="my-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
           </span>
         </>
       ),
+      cancelLabel: 'Keep my booking',
       confirmLabel: 'Cancel booking',
       pendingLabel: 'Cancelling…',
       action: () => cancel.mutateAsync({id: b.id, reason: reason.trim()}),
-    }).then(ok => ok && toast.success(`Cancelled ${b.appointment.title}.`));
+    }).then(ok => ok && toast.success(`Cancelled ${b.appointment.title}.${refund}`));
   };
 
   return (
     <>
-      <PageHeader title="Your bookings" description="The times you booked while signed in." />
+      <PageHeader
+        title="Your bookings"
+        description="The times you booked while signed in."
+        actions={
+          rows?.length ? (
+            <a className={buttonClass()} href="/services/">
+              <Icon name="calendar" size={18} />
+              Book a time
+            </a>
+          ) : undefined
+        }
+      />
       <MyPackages />
       <Tabs
         label="Your bookings"
@@ -155,6 +170,8 @@ export function MyBookings() {
                   <span className="list-row-sub num">{`${formatDay(b.startsAt)}, ${formatTimeRange(b.startsAt, b.endsAt)}${b.host ? ` · With ${b.host}` : ''} · ${whereOf(b)}`}</span>
                 </span>
                 <BookingStatusBadge status={b.status} endsAt={b.endsAt} />
+                {b.refund === 'owed' && <Badge tone="warning">Refund on its way</Badge>}
+                {b.refund === 'sent' && <Badge>Refunded</Badge>}
                 {closed(b) && <span className="muted">{b.canChange || !(b.allowCancel || b.allowMove) ? 'Contact the host to change it' : 'Too late to change online'}</span>}
                 {joinable(b) && (
                   <Button size="sm" icon="video" onClick={() => join.mutate(b.id)} pending={join.isPending && join.variables === b.id} pendingLabel="Opening…" aria-label={`Join ${b.appointment.title}`}>

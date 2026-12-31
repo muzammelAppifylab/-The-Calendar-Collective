@@ -35,13 +35,13 @@ type Query = {before: bigint | null; kind: ActivityKind | null; period: Activity
 const idIn = (value: string | null) => (value && /^[1-9]\d{0,8}$/.test(value) ? Number(value) : null);
 
 /**
- * What the lines are about, by name: the service, whose booking, which client. Bounded reads side by side, each by its
+ * What the lines are about, by name: the service, whose booking, which client, which schedule. Bounded reads side by side, each by its
  * key. Only for who may see every booking; anybody else reads the number, as when the thing is gone.
  */
 async function subjects(db: PrismaClient, rows: {targetType: string | null; targetId: string | null}[]): Promise<Map<string, string>> {
   const of = (type: string) => [...new Set(rows.filter(r => r.targetType === type).flatMap(r => idIn(r.targetId) ?? []))];
-  const [services, bookings, contacts, links] = [of('appointment'), of('booking'), of('contact'), of('one_off_link')];
-  const [a, b, c, l] = await Promise.all([
+  const [services, bookings, contacts, links, schedules] = [of('appointment'), of('booking'), of('contact'), of('one_off_link'), of('schedule')];
+  const [a, b, c, l, s] = await Promise.all([
     services.length ? db.appointment.findMany({where: {id: {in: services}}, select: {id: true, title: true}, take: PAGE}) : [],
     // A signed-in client's booking may carry no name: their account has it.
     bookings.length
@@ -51,6 +51,7 @@ async function subjects(db: PrismaClient, rows: {targetType: string | null; targ
       : [],
     contacts.length ? db.contact.findMany({where: {id: {in: contacts}}, select: {id: true, firstName: true, lastName: true}, take: PAGE}) : [],
     links.length ? db.oneOffLink.findMany({where: {id: {in: links}}, select: {id: true, appointment: {select: {title: true}}}, take: PAGE}) : [],
+    schedules.length ? db.availabilitySchedule.findMany({where: {id: {in: schedules}}, select: {id: true, name: true}, take: PAGE}) : [],
   ]);
   const full = (p: {firstName: string | null; lastName: string | null}) => [p.firstName, p.lastName].filter(Boolean).join(' ');
   return new Map(
@@ -60,6 +61,7 @@ async function subjects(db: PrismaClient, rows: {targetType: string | null; targ
       ...c.map(x => [`contact:${x.id}`, full(x)] as const),
       // A link for one client has no name of its own: the service it books.
       ...l.map(x => [`one_off_link:${x.id}`, x.appointment.title] as const),
+      ...s.map(x => [`schedule:${x.id}`, x.name] as const),
     ].filter(([, name]) => name)
   );
 }

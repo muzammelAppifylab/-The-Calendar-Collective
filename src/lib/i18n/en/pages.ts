@@ -246,6 +246,7 @@ export const pages = {
   'manage.cancelNo': 'Keep my booking',
   'manage.unpaid': 'This booking is waiting for its payment. It is confirmed as soon as the payment goes through.',
   'manage.isCancelled': 'This booking is cancelled.',
+  'manage.refund': 'Your payment will be refunded.',
   'manage.bookAgain': 'Book another time',
   'manage.moveYes': 'Confirm new time',
   'manage.moveNo': 'Keep current time',

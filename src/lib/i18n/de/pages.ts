@@ -246,6 +246,7 @@ export const pages: Same<typeof source> = {
   'manage.cancelNo': 'Buchung behalten',
   'manage.unpaid': 'Diese Buchung wartet auf die Zahlung. Sie wird bestätigt, sobald die Zahlung eingegangen ist.',
   'manage.isCancelled': 'Diese Buchung ist storniert.',
+  'manage.refund': 'Ihre Zahlung wird erstattet.',
   'manage.bookAgain': 'Andere Zeit buchen',
   'manage.moveYes': 'Neue Zeit bestätigen',
   'manage.moveNo': 'Bisherige Zeit behalten',

@@ -1967,7 +1967,9 @@ export function AppointmentDrawer({
           ? 'Nobody books a template. What you lock is the same on every host’s copy; a change here reaches them all.'
           : isNew
           ? 'Two steps: what they book, then extras you may skip.'
-          : editing?.status === 'LIVE'
+          : !editing
+          ? undefined
+          : editing.status === 'LIVE'
             ? 'It is live: changes show on the booking page at once.'
             : 'It is a draft: nobody can book it yet.'
       }

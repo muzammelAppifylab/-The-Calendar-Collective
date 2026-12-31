@@ -41,7 +41,7 @@ export function TimePicker({source, now, date, onDate, value, onPick, error}: {s
         />
       </Field>
       <fieldset className="staff-times" aria-describedby={error ? 'staff-times-error' : undefined}>
-        <legend>Time, in your time zone</legend>
+        <legend>{`Time (${browserTimeZone().replaceAll('_', ' ')})`}</legend>
         {!valid ? null : slots.error ? (
           <ErrorNote error={slots.error} />
         ) : slots.isPending ? (

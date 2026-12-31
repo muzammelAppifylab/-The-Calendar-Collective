@@ -23,6 +23,7 @@ import {
   type BookingsPage,
   type BookingStatus,
   type BookingView,
+  type RefundState,
   type Utm,
   isLocationKind,
   LINK_TOKEN_RE,
@@ -1499,6 +1500,8 @@ export const viewSelect = {
   dueMinor: true,
   dueCurrency: true,
   duePaidAt: true,
+  needsRefund: true,
+  refundedAt: true,
   clientPackageId: true,
   releasedAt: true,
   moveAskedAt: true,
@@ -1559,6 +1562,13 @@ const tagOf = (locale: string | null) => languageOf(isLang(locale) ? locale : SO
 /** A booking's own length in minutes (the duration it was booked for). */
 export const minutesOf = (row: {startsAt: Date; endsAt: Date}) => Math.round((row.endsAt.getTime() - row.startsAt.getTime()) / MINUTE);
 
+/** Cancelling it owes its money back: `refundOwed` (src/server/booking-money.ts), on a row already read. */
+const paidIn = (row: Pick<ViewRow, 'checkoutId' | 'duePaidAt' | 'refundedAt'>) => (row.checkoutId !== null || row.duePaidAt !== null) && row.refundedAt === null;
+
+/** Where the booker's money is (`RefundState`). An unpaid hold has nothing to give back. */
+const refundOf = (row: Pick<ViewRow, 'status' | 'needsRefund' | 'checkoutId' | 'duePaidAt' | 'refundedAt'>): RefundState =>
+  row.refundedAt ? 'sent' : row.needsRefund ? 'owed' : ACTIVE_STATUSES.includes(row.status) && paidIn(row) ? 'if_cancelled' : null;
+
 function toView(row: ViewRow, host: string | null = null, tag = tagOf(row.locale)): BookingView {
   const a = row.appointment;
   return {
@@ -1577,6 +1587,7 @@ function toView(row: ViewRow, host: string | null = null, tag = tagOf(row.locale
     host: host || null,
     toPay: row.status === 'CONFIRMED' && !row.duePaidAt ? dueText(row, tag) : null,
     fromPackage: row.clientPackageId !== null,
+    refund: refundOf(row),
     policyText: a.policyText,
     ...textsOf(a.texts, ['policyText']),
     calendar: calendarView(a, {client: a.capacity > 1 ? null : row.firstName, host}),
@@ -1585,7 +1596,7 @@ function toView(row: ViewRow, host: string | null = null, tag = tagOf(row.locale
 }
 
 /** A booking's view, read in raw SQL after a cancel (the columns of `viewSelect`). */
-const VIEW_COLUMNS = Prisma.sql`b."id", b."version", b."status", b."starts_at", b."ends_at", b."timezone", b."locale", b."first_name", b."appointment_id", b."host_id", b."user_id", b."email", b."price_key", b."checkout_id", b."due_minor", b."due_currency", b."due_paid_at", b."client_package_id", b."released_at",
+const VIEW_COLUMNS = Prisma.sql`b."id", b."version", b."status", b."starts_at", b."ends_at", b."timezone", b."locale", b."first_name", b."appointment_id", b."host_id", b."user_id", b."email", b."price_key", b."checkout_id", b."due_minor", b."due_currency", b."due_paid_at", b."needs_refund", b."refunded_at", b."client_package_id", b."released_at",
   b."location_kind" AS "booking_location_kind", b."location_value",
   a."slug", a."title", a."texts", a."location_kind", a."location_text", a."meeting_url", a."cancel_cutoff_min", a."allow_cancel", a."allow_move", a."move_past_days", a."allow_repeat", a."allow_guests", a."one_off",
   a."capacity", a."policy_text", a."calendar_title", a."calendar_text", a."hide_address",
@@ -1611,6 +1622,8 @@ type ViewSqlRow = {
   due_minor: number | null;
   due_currency: string | null;
   due_paid_at: Date | null;
+  needs_refund: boolean;
+  refunded_at: Date | null;
   client_package_id: number | null;
   released_at: Date | null;
   booking_location_kind: string | null;
@@ -1658,6 +1671,9 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
   dueMinor: r.due_minor,
   dueCurrency: r.due_currency,
   duePaidAt: r.due_paid_at,
+  // Like the status, read as it was before the cancel in the same statement.
+  needsRefund: r.needs_refund || (r.changed && paidIn({checkoutId: r.checkout_id, duePaidAt: r.due_paid_at, refundedAt: r.refunded_at})),
+  refundedAt: r.refunded_at,
   clientPackageId: r.client_package_id,
   releasedAt: r.released_at,
   // Read after a cancel: nothing is asked any more.
@@ -2231,6 +2247,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     host,
     toPay: due ? formatMoney(due.minor, due.currency, t.tag) : null,
     fromPackage: packageId !== null,
+    refund: null,
     policyText: said.policyText,
     calendar: calendarWords(said, {client: a.capacity > 1 ? null : firstName, host}),
     ...(together ? {set: setView(together, t.lang)} : {}),
@@ -2736,6 +2753,7 @@ export const bookingRoutes = new Hono()
         guests: view.guests,
         platformMeeting: view.platformMeeting,
         host: view.host,
+        refund: view.refund,
       };
     });
     c.header('Cache-Control', 'private, no-store');

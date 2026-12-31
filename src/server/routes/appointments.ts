@@ -2105,6 +2105,13 @@ const editSelect = {
 type PoolRow = NonNullable<AppointmentInput['hosts']>[number];
 const poolRow = ({userId: _u, ...row}: PoolRow) => row;
 
+/** The people themselves, or anything set for one of them, are not what was stored: the form sends its list on every save. */
+const hostsChanged = (before: readonly PoolRow[], after: readonly PoolRow[]) => {
+  const was = new Map(before.map(h => [h.userId, h]));
+  const same = (h: PoolRow, old: PoolRow | undefined) => old !== undefined && (Object.keys(h) as (keyof PoolRow)[]).every(key => (h[key] ?? null) === (old[key] ?? null));
+  return before.length !== after.length || after.some(h => !same(h, was.get(h.userId)));
+};
+
 /** The assignment, mode and pool an edit leaves: a one-host appointment keeps no pool; a sent pool replaces it. */
 function poolPlan(input: AppointmentInput, stored: {assignment: string; rrMode: string; pool: PoolRow[]}) {
   const assignment = input.assignment ?? (stored.assignment as Assignment);
@@ -2604,7 +2611,7 @@ export const appointmentRoutes = new Hono()
       ...saved.copies.map(slug => cache.del(cacheKey(slug))),
       found.isTemplate ? audit(db, {actorUserId: me, action: 'template_changed', target: ['appointment', row.id], meta: {copies: saved.copies.length}}) : null,
       cache.del(SITEMAP_KEY),
-      input.hosts || assignment !== before.assignment || rrMode !== before.rrMode
+      assignment !== before.assignment || rrMode !== before.rrMode || hostsChanged(before.pool, pool)
         ? audit(db, {
             actorUserId: me,
             action: 'appointment_pool_changed',

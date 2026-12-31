@@ -2119,6 +2119,11 @@ legend > .field-label-row {
   color: var(--muted);
 }
 
+/* A question asked under the words of a dialog. */
+.modal-text > .field {
+  margin-top: 1rem;
+}
+
 .modal-foot,
 .drawer-foot {
   display: flex;

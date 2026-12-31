@@ -246,6 +246,7 @@ export const pages: Same<typeof source> = {
   'manage.cancelNo': 'Boeking behouden',
   'manage.unpaid': 'Deze boeking wacht op betaling. Zodra de betaling is gelukt, is de boeking bevestigd.',
   'manage.isCancelled': 'Deze boeking is geannuleerd.',
+  'manage.refund': 'U krijgt uw betaling terug.',
   'manage.bookAgain': 'Een andere tijd boeken',
   'manage.moveYes': 'Nieuwe tijd bevestigen',
   'manage.moveNo': 'Huidige tijd behouden',

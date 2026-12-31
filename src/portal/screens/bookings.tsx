@@ -386,6 +386,7 @@ export function Bookings() {
           </span>
         </>
       ),
+      cancelLabel: 'Keep booking',
       confirmLabel: 'Cancel booking',
       pendingLabel: 'Cancelling…',
       action: () => cancel.mutateAsync({id: b.id, reason: reason.trim()}),
@@ -407,6 +408,7 @@ export function Bookings() {
           </span>
         </>
       ),
+      cancelLabel: 'Keep the session',
       confirmLabel: 'Cancel the session',
       pendingLabel: 'Cancelling…',
       action: async () => {

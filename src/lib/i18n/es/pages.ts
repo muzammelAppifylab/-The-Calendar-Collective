@@ -247,6 +247,7 @@ export const pages: Same<typeof source> = {
   'manage.cancelNo': 'Mantener mi reserva',
   'manage.unpaid': 'Esta reserva está pendiente de pago. Se confirma en cuanto se complete el pago.',
   'manage.isCancelled': 'Esta reserva está cancelada.',
+  'manage.refund': 'Te devolveremos el dinero.',
   'manage.bookAgain': 'Reservar otra hora',
   'manage.moveYes': 'Confirmar la nueva hora',
   'manage.moveNo': 'Mantener la hora actual',

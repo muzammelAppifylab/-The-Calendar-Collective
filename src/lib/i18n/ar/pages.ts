@@ -299,6 +299,7 @@ export const pages: Same<typeof source> = {
   'manage.cancelNo': 'الإبقاء على حجزي',
   'manage.unpaid': 'هذا الحجز في انتظار الدفع، ويتأكد فور اكتماله.',
   'manage.isCancelled': 'أُلغي هذا الحجز.',
+  'manage.refund': 'سيُردّ إليك المبلغ الذي دفعته.',
   'manage.bookAgain': 'حجز موعد آخر',
   'manage.moveYes': 'تأكيد الموعد الجديد',
   'manage.moveNo': 'الإبقاء على الموعد الحالي',

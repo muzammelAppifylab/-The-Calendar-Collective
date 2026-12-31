@@ -27,6 +27,7 @@ export function describe(event: AuditRow): Line {
   const booking = kind === 'booking' && event.targetName ? `${event.targetName}’s booking` : `booking #${id}`;
   const request = kind === 'booking' && event.targetName ? `${event.targetName}’s request` : `request #${id}`;
   const client = kind === 'contact' && event.targetName ? event.targetName : `client #${id}`;
+  const schedule = kind === 'schedule' && event.targetName ? `the schedule “${event.targetName}”` : 'a schedule';
   const role = kind === 'role' && id ? `the “${id}” role` : 'a role';
   const meta = event.meta ?? {};
   const many = `${typeof meta.bookings === 'number' ? meta.bookings : 'several'} booking${meta.bookings === 1 ? '' : 's'}`;
@@ -186,7 +187,7 @@ export function describe(event: AuditRow): Line {
     case 'calendar_cancel_stopped':
       return {who, what: 'had many calendar entries disappear at once', icon: 'calendar', tone: 'warning', detail: `${Number(meta.missing ?? 0)} entries. No booking was cancelled.`};
     case 'schedule_holidays_added':
-      return {who, what: `added public holidays to schedule #${id}`, icon: 'calendar', detail: `${Number(meta.added ?? 0)} days off`};
+      return {who, what: `added public holidays to ${schedule}`, icon: 'calendar', detail: `${Number(meta.added ?? 0)} days off`};
     case 'limit_group_created':
     case 'limit_group_changed':
     case 'limit_group_deleted':
@@ -313,7 +314,7 @@ export function describe(event: AuditRow): Line {
     case 'email_change_cancelled':
       return {who, what: 'cancelled the change of their email', icon: 'mail'};
     case 'host_profile_changed':
-      return {who, what: `changed the page of ${user}`, icon: 'user'};
+      return {who, what: onSelf ? 'changed their own page' : `changed the page of ${user}`, icon: 'user'};
     case 'group_created':
       return {who, what: `made team #${id}`, icon: 'users'};
     case 'group_changed':
@@ -337,11 +338,11 @@ export function describe(event: AuditRow): Line {
     case 'template_deleted':
       return {who, what: `deleted template #${id}`, icon: 'trash'};
     case 'schedule_created':
-      return {who, what: `made schedule #${id}`, icon: 'clock'};
+      return {who, what: `made ${schedule}`, icon: 'clock'};
     case 'schedule_deleted':
-      return {who, what: `deleted schedule #${id}`, icon: 'trash'};
+      return {who, what: 'deleted a schedule', icon: 'trash'};
     case 'host_limits_changed':
-      return {who, what: `changed how much ${user} can be booked`, icon: 'clock'};
+      return {who, what: `changed how much ${onSelf ? 'they' : user} can be booked`, icon: 'clock'};
     case 'translation_changed':
       return {who, what: `changed the ${typeof meta.language === 'string' ? `${meta.language} ` : ''}words clients read`, icon: 'pencil'};
     case 'routing_form_created':

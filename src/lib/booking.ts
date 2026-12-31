@@ -533,6 +533,12 @@ export interface AwayNotice {
   page: string | null;
 }
 
+/**
+ * The booker's money, when they paid: `if_cancelled` = they get it back if they cancel now; `owed` = cancelled, and the
+ * host still has to send it back; `sent` = refunded. Null: nothing was paid, or nothing is to come back.
+ */
+export type RefundState = 'if_cancelled' | 'owed' | 'sent' | null;
+
 /** What the booker sees of their own booking. */
 export interface BookingView {
   status: BookingStatus;
@@ -578,6 +584,7 @@ export interface BookingView {
   toPay: string | null;
   /** A visit of a package they bought paid for it. */
   fromPackage: boolean;
+  refund: RefundState;
   /** The owner's own cancellation policy, as it is now; '' = none. */
   policyText: string;
   /** The policy in other languages; the service's title and the calendar entry have theirs. Read them all with `bookingIn`. */
@@ -983,6 +990,7 @@ export interface MyBooking {
   /** Joined through `GET /site-api/bookings/mine/:id/join` (a fresh link per click). */
   platformMeeting: boolean;
   host: string | null;
+  refund: RefundState;
 }
 
 /** A one-time price of the payments catalogue an appointment can be paid with (`GET /site-api/appointments/prices`). */

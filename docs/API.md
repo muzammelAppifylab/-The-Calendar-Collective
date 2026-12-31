@@ -284,8 +284,9 @@ Answers:
 ```
 `BookingView` = `{status, startsAt, endsAt, timezone, firstName, appointment: {slug, title,
 durationMin /* this booking's own */}, location: {kind, value}, canChange, changesCloseAt, guests,
-platformMeeting, host, toPay, policyText, calendar: {title, text}, offers?}` (`offers`: a request's times, when it offers several; read with its link only). `calendar`: its calendar entry's words. `changesCloseAt`: when the invitee's own cancel and reschedule close (the start minus
-the appointment's `cancelCutoffMin`); `guests`: the addresses the invitee added, in order.
+platformMeeting, host, toPay, refund, policyText, calendar: {title, text}, offers?}` (`offers`: a request's times, when it offers several; read with its link only). `calendar`: its calendar entry's words. `changesCloseAt`: when the invitee's own cancel and reschedule close (the start minus
+the appointment's `cancelCutoffMin`); `guests`: the addresses the invitee added, in order. `refund`: the money they paid: `if_cancelled` (they get it
+back if they cancel now), `owed` (cancelled, the host still has to send it back), `sent` (refunded), null (nothing to come back).
 
 **Which addresses may book.** With an `emailRule`, an address it refuses answers 422 `fields.email` (signed in: the
 account's own address counts). A listed domain covers its subdomains. Staff booking for a client are not bound by it.
@@ -498,7 +499,7 @@ The dashboard's **Your bookings** screen (`/dashboard/my-bookings`, every signed
 | `POST /site-api/bookings/mine/:id/reschedule` | signed in, own booking | body `{start, timezone?}`; the same rules, answers and errors as `by-token/:token/reschedule`; 404 not mine |
 
 `MyBooking` = `{id, status, startsAt, endsAt, timezone, appointment: {slug, title, durationMin},
-location: {kind, value}, canChange, platformMeeting, host}` (as in `BookingView`; `host`: who it is with, null when nobody is named).
+location: {kind, value}, canChange, platformMeeting, host, refund}` (as in `BookingView`; `host`: who it is with, null when nobody is named).
 
 ## Settings
 
@@ -1432,7 +1433,7 @@ Words, limits and types: `src/lib/events.ts`. Not a service: no hours, no host, 
 - `/site-api/role-access/*` (`site:role:read`, changes `site:user:update`): who has a role, and invitations to one
   (`src/server/routes/role-access.ts`).
 - `GET /site-api/activity?before=&kind=&period=&who=&work=1` (`site:audit:read`): the audit log, filtered; `work=1` leaves
-  out sign-ins; `targetName` is the service (a one-client link's too), booking or client by name for `site:booking:read`
+  out sign-ins; `targetName` is the service (a one-client link's too), booking, client or schedule by name for `site:booking:read`
   (`src/server/routes/activity.ts`).
 - `GET /site-api/people?name=&status=&before=` (`site:user:read`): accounts by part of a name, 25 a page; addresses masked as
   in `/admin/users` (`src/server/routes/people.ts`).

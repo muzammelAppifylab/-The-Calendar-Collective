@@ -490,15 +490,17 @@ export function Availability() {
   const toast = useToast();
 
   // The host shown: null = the viewer. Until one is picked, somebody who sets everybody's hours and has none of their own
-  // (an admin, the owner) sees the first host instead of an empty list.
+  // (an admin, the owner) sees the first person clients can book (else the first host) instead of an empty list.
   const [picked, setPicked] = useState<number | null | undefined>(useSearch({from: '/availability'}).mine === 1 ? null : undefined);
   const mine = useQuery(schedulesQuery(null));
   const noHoursOfMine = picked === undefined && canPickHost && !hosts.teams.length && mine.data?.items.length === 0;
   const others = (hosts.data?.users ?? []).filter(u => u.id !== viewerId);
-  const hostId = picked !== undefined ? picked : noHoursOfMine ? (others[0]?.id ?? null) : null;
+  const bookable = useQuery({...colleaguesQuery(null), enabled: noHoursOfMine});
+  const first = others.find(u => u.id === bookable.data?.items[0]?.id) ?? others[0];
+  const hostId = picked !== undefined ? picked : noHoursOfMine ? (first?.id ?? null) : null;
   const hostName = others.find(u => u.id === hostId)?.name;
   const schedules = useQuery(schedulesQuery(hostId));
-  const choosing = noHoursOfMine && hosts.isPending;
+  const choosing = noHoursOfMine && (hosts.isPending || bookable.isPending);
   const timeOff = useInfiniteQuery(timeOffQuery(hostId));
   const timeOffRows = timeOff.data?.pages.flatMap(page => page.items);
 
@@ -647,7 +649,7 @@ export function Availability() {
     <div className="app-page screen-availability">
       <PageHeader
         title="Availability"
-        description="Reusable schedules and time off. A service that uses a schedule follows every change to it; time off blocks every service of the host."
+        description="When clients can book: the hours of each week, and the days off."
         actions={
           <>
             <Button variant="secondary" icon="search" onClick={() => setWhyOpen(true)}>

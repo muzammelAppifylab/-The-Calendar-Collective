@@ -1,6 +1,7 @@
 import {useInfiniteQuery, useMutation} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 
+import type {MyBooking} from '../../lib/booking';
 import {bookingApi} from '../booking-api';
 import {BookingStatusBadge, formatTimeRange} from '../booking-shared';
 import {myBookingsQuery} from '../queries';
@@ -9,6 +10,9 @@ import {joinable, MyPackages, whereOf} from './my-bookings';
 
 /** As many as fit without scrolling; the rest are on "Your bookings". */
 const SHOWN = 3;
+
+/** What they may do about a booking, on the button to where they do it. */
+const changeWords = (b: MyBooking) => (b.moveAsked ? 'Choose a new time' : b.canMove && b.canCancel ? 'Move or cancel' : b.canMove ? 'Move' : b.status === 'PENDING_APPROVAL' ? 'Take back' : 'Cancel');
 
 /** The dashboard's first screen for a client: what is booked next, and a way to book more. */
 export function ClientHome({name}: {name: string | null}) {
@@ -79,6 +83,11 @@ export function ClientHome({name}: {name: string | null}) {
                       ) : (
                         <BookingStatusBadge status={b.status} />
                       )}
+                      {(b.canMove || b.canCancel) && (
+                        <Link className={buttonClass({variant: b.moveAsked ? 'primary' : 'secondary', size: 'sm'})} to="/my-bookings" aria-label={`${changeWords(b)}: ${b.appointment.title}`}>
+                          {changeWords(b)}
+                        </Link>
+                      )}
                     </span>
                   </li>
                 );
@@ -86,7 +95,6 @@ export function ClientHome({name}: {name: string | null}) {
             </ul>
           )}
         </Card>
-        {rows && rows.length > 0 && <p className="muted">To move or cancel one, open All your bookings.</p>}
       </div>
     </div>
   );
