@@ -649,12 +649,12 @@ const paymentsRoute = createRoute({
   path: '/payments',
   staticData: {title: 'Packages, coupons and links'},
   validateSearch: (search: Record<string, unknown>): {tab?: 'links' | 'packages' | 'coupons'} => (search.tab === 'links' || search.tab === 'packages' || search.tab === 'coupons' ? {tab: search.tab} : {}),
-  // Without a tab: the first of these tools that is on. None: what was once the Payments screen is one line on Settings.
+  // Without a tab: the first of these tools that is on. None: Settings, where they are turned on.
   beforeLoad: async ({search, context: {queryClient}}) => {
     if (search.tab) return;
     const tools = await queryClient.ensureQueryData(extrasQuery).catch(() => null);
     const tab = SELLING_TABS.find(item => tools?.on.includes(item.extra))?.value;
-    throw tab ? redirect({to: '/payments', search: {tab}, replace: true}) : redirect({to: '/settings', search: {tab: 'payments'}, replace: true});
+    throw tab ? redirect({to: '/payments', search: {tab}, replace: true}) : redirect({to: '/settings', search: {tab: tools?.on.includes('ownpay') ? 'payments' : 'tools'}, replace: true});
   },
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/selling'), 'Selling'),
@@ -763,7 +763,7 @@ const settingsRoute = createRoute({
     const tab = OLD_PARTS[location.hash];
     if (tab) throw redirect({to: '/settings', search: {tab}, replace: true});
   },
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(bookingSettingsQuery)),
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(bookingSettingsQuery)),
   component: lazyRouteComponent(() => import('./screens/settings'), 'Settings'),
 });
 const activityRoute = createRoute({

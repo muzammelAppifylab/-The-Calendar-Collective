@@ -1,5 +1,7 @@
+import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 
+import {extrasQuery} from '../queries';
 import {settingsTabsFor} from '../settings-nav';
 import {useMe} from '../shared';
 import {EmptyState, ErrorNote, LoadingBlock, PageHeader, ReadOnlyBadge, Tabs} from '../ui';
@@ -17,7 +19,8 @@ export function Settings() {
   const navigate = useNavigate();
   const search = useSearch({from: '/settings'});
   const abilities = me.data?.abilities;
-  const tabs = settingsTabsFor(abilities);
+  const extras = useQuery(extrasQuery);
+  const tabs = settingsTabsFor(abilities, extras.data?.on ?? []);
   const tab = tabs.find(item => item.value === search.tab)?.value ?? tabs[0]?.value;
   const readOnly = !(tab === 'payments' ? abilities?.managePayments : abilities?.manageBookingSettings);
   return (
@@ -25,7 +28,7 @@ export function Settings() {
       <PageHeader title="Settings" description="Set these once. They apply to every service." actions={abilities && tab && readOnly ? <ReadOnlyBadge /> : undefined} />
       {me.error && !abilities ? (
         <ErrorNote error={me.error} />
-      ) : !abilities ? (
+      ) : !abilities || extras.isPending ? (
         <LoadingBlock rows={6} />
       ) : !tab ? (
         <EmptyState icon="settings" title="Nothing here for your role">

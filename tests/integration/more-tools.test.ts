@@ -49,6 +49,24 @@ describe.skipIf(!DATABASE_URL)('more tools (integration, real Postgres)', () => 
     expect((await owner.get(PATH)).json).toEqual({on: ['events', 'packages', 'news']});
   });
 
+  it('a site paid through its own account keeps that tool: the update turns it on, and it can’t be hidden while in use', async () => {
+    const update = /UPDATE "platform_settings" SET "extras"[\s\S]+?;/.exec(readFileSync(new URL('../../prisma/migrations/20261231090000_own_pay_extra/migration.sql', import.meta.url), 'utf8'))![0];
+    await db.$executeRawUnsafe(update);
+    expect((await owner.get(PATH)).json).toEqual({on: []});
+    await db.providerSettings.create({data: {id: 1, provider: 'platform'}});
+    await db.$executeRawUnsafe(update);
+    expect((await owner.get(PATH)).json).toEqual({on: []});
+    await db.providerSettings.update({where: {id: 1}, data: {provider: 'stripe'}});
+    await db.$executeRawUnsafe(update);
+    expect((await owner.get(PATH)).json).toEqual({on: ['ownpay']});
+    const refused = await set(owner, {name: 'ownpay', on: false});
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toBe('in_use');
+    expect((await owner.get(PATH)).json).toEqual({on: ['ownpay']});
+    await db.providerSettings.update({where: {id: 1}, data: {provider: 'platform'}});
+    expect((await set(owner, {name: 'ownpay', on: false})).json).toEqual({on: []});
+  });
+
   it('only who may change the settings, and only the tools there are', async () => {
     expect((await new Browser(app).get(PATH)).status).toBe(401);
     expect((await set(member, {name: 'events', on: true})).status).toBe(403);
