@@ -102,6 +102,9 @@ export const emails: Same<typeof source> = {
     many: 'Pediste los enlaces de tus reservas. Abre uno para ver la reserva y cambiarla.',
     other: 'Pediste los enlaces de tus reservas. Abre uno para ver la reserva y cambiarla.',
   },
+  'mail.twice.subject': 'No se ha reservado nada nuevo: {title}',
+  'mail.twice': 'Alguien, probablemente tú, ha intentado reservar {title} para {when} con este correo. No se ha reservado nada nuevo, porque este correo ya tiene una reserva o una solicitud de lo mismo.',
+  'mail.twice.change': 'Para verla o cambiarla, ábrela aquí abajo.',
   'mail.ignore': 'Si no lo has pedido tú, puedes ignorar este correo.',
 
   'mail.set.confirmed.subject': {one: 'Confirmada: tu reserva', many: 'Confirmadas: tus {count} reservas', other: 'Confirmadas: tus {count} reservas'},

@@ -3,6 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {eventCleanup} from '../../src/server/event-notices';
+import {ticketPath} from '../../src/server/events';
 import {addDays} from '../../src/server/slots';
 import {appEmailMode, Browser, configureEnv, DATABASE_URL, db, emails, meetings, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
 import {failPlatform, money, payPlatform, payStripe, resetMoney, sessionOf, useStripe} from './support/money';
@@ -38,10 +39,12 @@ describe.skipIf(!DATABASE_URL)('events: signing up (integration, real Postgres)'
   const page = async (e: Json) => (await guest().get(`/site-api/events/by-slug/${e.slug}`)).json.event as Json;
   const signUp = (e: Json, name: string, over: Json = {}, by = guest(), headers = key()) =>
     by.request('POST', `/site-api/events/by-slug/${e.slug}/sign-up`, {kindId: e.kinds[0].id, quantity: 1, name, email: `${name.toLowerCase().replace(/\W/g, '')}@example.test`, ...over}, headers);
+  const lastPath = async () => (await ticketPath((await db.eventSignup.findFirstOrThrow({orderBy: {id: 'desc'}, select: {id: true}})).id))!;
   const got = async (...args: Parameters<typeof signUp>) => {
     const r = await signUp(...args);
     expect(r.status, JSON.stringify(r.json)).toBe(201);
-    return r.json as {path: string; pay: boolean; heldUntil: string | null};
+    // A visitor's free ticket: its link is in their email only.
+    return {...r.json, path: r.json.path ?? (await lastPath())} as {path: string; pay: boolean; heldUntil: string | null};
   };
   const api = (t: {path: string}) => `/site-api/events/by-link/${t.path.split('/')[2]}`;
   const ticket = async (t: {path: string}, checkout = '') => (await guest().get(`${api(t)}${checkout ? `?checkout=${checkout}` : ''}`)).json as Json;
@@ -67,8 +70,9 @@ describe.skipIf(!DATABASE_URL)('events: signing up (integration, real Postgres)'
     const headers = key();
     const by = guest();
     const [a, b] = await Promise.all([signUp(e, 'Maria Lopez', {}, by, headers), signUp(e, 'Maria Lopez', {}, by, headers)]);
-    expect([a.status, b.status, a.json.path === b.json.path, a.json.pay]).toEqual([201, 201, true, false]);
-    const t = a.json as {path: string};
+    const quiet = {path: null, pay: false, heldUntil: null, check: true};
+    expect([a.status, b.status, a.json, b.json]).toEqual([201, 201, quiet, quiet]);
+    const t = {path: await lastPath()};
     expect(await db.eventSignup.count()).toBe(1);
     const mine = await ticket(t);
     expect(mine).toMatchObject({status: 'CONFIRMED', name: 'Maria Lopez', free: true, quantity: 1, price: null, link: null, room: null, canLeave: true});
@@ -81,7 +85,11 @@ describe.skipIf(!DATABASE_URL)('events: signing up (integration, real Postgres)'
     await eventCleanup(db);
     expect(emails.filter(m => m.to === 'marialopez@example.test')).toHaveLength(1);
     // The same person again; a changed link; the calendar file.
-    expect([(await signUp(e, 'Maria Lopez')).json.error]).toEqual(['already_signed_up']);
+    const again = await signUp(e, 'Maria Lopez');
+    expect([again.status, again.json]).toEqual([201, quiet]);
+    expect(await db.eventSignup.count()).toBe(1);
+    // Her mailbox has the ticket once more; the page said nothing.
+    expect(emails.filter(m => m.to === 'marialopez@example.test').map(m => m.path)).toEqual([t.path, t.path]);
     expect((await guest().get(api(t).replace(/.$/, x => (x === 'A' ? 'B' : 'A')))).status).toBe(404);
     const ics = await guest().get(`${api(t)}/event.ics`);
     expect(ics.headers.get('content-type')).toContain('text/calendar');

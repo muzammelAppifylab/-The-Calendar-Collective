@@ -46,4 +46,6 @@ export const scripts = {
   'event.choose': 'Choose a ticket.',
   'event.get': 'Get my ticket',
   'event.pay': 'Go on to pay',
+  'event.check': 'Check your email.',
+  'event.checkLede': 'If {email} had no ticket for this yet, it has one now. If it already had its tickets, nothing new was added. We’ve emailed the tickets to it either way.',
 } as const satisfies Catalogue;

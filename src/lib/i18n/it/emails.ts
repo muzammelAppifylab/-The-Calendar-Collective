@@ -102,6 +102,9 @@ export const emails: Same<typeof source> = {
     many: 'Ha chiesto i link alle sue prenotazioni. Ne apra uno per vedere e modificare la prenotazione.',
     other: 'Ha chiesto i link alle sue prenotazioni. Ne apra uno per vedere e modificare la prenotazione.',
   },
+  'mail.twice.subject': 'Non è stato prenotato nulla di nuovo: {title}',
+  'mail.twice': 'Qualcuno, probabilmente lei, ha provato a prenotare {title} per {when} con questo indirizzo e-mail. Non è stato prenotato nulla di nuovo, perché questo indirizzo ha già una prenotazione o una richiesta per lo stesso servizio.',
+  'mail.twice.change': 'Per vederla o modificarla, la apra qui sotto.',
   'mail.ignore': 'Se non è stato chiesto da lei, può ignorare questa e-mail.',
 
   'mail.set.confirmed.subject': {one: 'Confermata: la sua prenotazione', many: 'Confermate: le sue {count} prenotazioni', other: 'Confermate: le sue {count} prenotazioni'},

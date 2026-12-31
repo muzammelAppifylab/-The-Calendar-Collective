@@ -824,7 +824,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       forgetLinkValues(slug);
       forgetStart(slug);
       const booking = data.booking as ConfirmedBooking;
-      confirmed(booking, as === 'guest' ? value('email') : '', typeof data.redirectUrl === 'string' ? data.redirectUrl : null);
+      confirmed(booking, as === 'guest' ? value('email') : '', typeof data.redirectUrl === 'string' ? data.redirectUrl : null, data.check === 'one' || data.check === 'many' ? data.check : null);
       return {ok: true};
     }
     const refused = typeof data?.error === 'string' ? data.error : '';
@@ -958,7 +958,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
   type ConfirmedBooking = {status: BookingStatus; toPay?: string | null; fromPackage?: boolean; host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords; set?: BookedSet};
 
-  function confirmed(booking: ConfirmedBooking, email: string, redirect: string | null) {
+  /** `check`: whether that address had its booking already isn't said, so neither is "You're booked": the email tells. */
+  function confirmed(booking: ConfirmedBooking, email: string, redirect: string | null, check: 'one' | 'many' | null) {
     // The ticket stands beside the panel on the booking page, in it in an embed.
     if (root.contains(done)) for (const step of root.querySelectorAll<HTMLElement>('[data-step]')) step.hidden = true;
     else root.hidden = true;
@@ -977,6 +978,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     lede.textContent = request
       ? sayWithValue(t(others.length ? 'done.requestPick' : 'done.requestLede', {at: SLOT}), email ? t('done.at', {email}) : '')
       : email ? t('done.sentTo', {email}) : t('done.sent');
+    if (check) lede.textContent = t(request ? 'done.checkRequest' : check === 'one' ? 'done.checkLede' : 'done.checkMany', {email});
     if (booking.fromPackage) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('package.paid');
     if (booking.toPay) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('pay.atLocation', {amount: booking.toPay});
     // Whose turn it was, on a service several people share.
@@ -989,7 +991,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
     if (booking.set) showSet(booking.set);
     drawBarcode($<SVGSVGElement>('[data-barcode]', done), `${slug}|${booking.startsAt}`);
-    if (!request) celebrate($('[data-confetti]', done));
+    if (!request && !check) celebrate($('[data-confetti]', done));
     $('[data-confirm-duration]', done).textContent = durationText(booking.appointment.durationMin, t);
     // Where: the one chosen (the host's link once confirmed; the invitee's own number masked).
     const place = booking.location;
@@ -1034,6 +1036,10 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     $<HTMLAnchorElement>('[data-cal-google]', done).href = links.google;
     $<HTMLAnchorElement>('[data-cal-outlook]', done).href = links.outlook;
     $<HTMLAnchorElement>('[data-cal-ics]', done).href = links.ics;
+    if (check) {
+      $('[data-confirm-title]', done).textContent = t('done.check');
+      $('[data-confirm-add]', done).hidden = true;
+    }
     $('[data-confirm]', done).focus();
     if (redirect) offerNextPage($('[data-redirect]', done), redirect, framed ? '_top' : undefined);
   }

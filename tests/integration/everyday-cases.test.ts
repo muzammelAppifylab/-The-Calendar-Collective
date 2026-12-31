@@ -357,7 +357,9 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
     it('books several ahead only where the service allows it; one time still takes one booking', async () => {
       const id = await make();
       await booked();
-      expect((await book(visitor(), {start: slot(12)})).json.error).toBe('already_booked');
+      expect((await book(visitor(), {start: slot(12)})).json.check).toBe('one');
+      expect(await db.booking.count()).toBe(1);
+      await db.slotHold.deleteMany();
       expect((await admin.request('PATCH', `/site-api/appointments/manage/${id}`, {allowRepeat: true})).status).toBe(200);
       expect(((await admin.get(`/site-api/appointments/manage/${id}`)).json.appointment as {allowRepeat: boolean}).allowRepeat).toBe(true);
       for (const days of [3, 10, 17]) await booked({start: slot(12, days)});

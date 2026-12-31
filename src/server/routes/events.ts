@@ -16,7 +16,7 @@ import {answerIn, answerWith, bookingLanguage, localeOf} from '../client-languag
 import {refuseDemo} from '../demo-guard';
 import {emailsGoOut} from '../email-status';
 import {canLeave, eventPage, loadTicket, publicEvents, type Ticket, ticketPage} from '../event-store';
-import {kickTicketEmails} from '../event-notices';
+import {kickTicketEmails, sendTicketsTo} from '../event-notices';
 import {dropSignUp, EventStop, lockSignUp, takeSeats, ticketMessage, ticketPath} from '../events';
 import {ownerAddress} from '../owner-address';
 import {checkoutParam, confirmOpenSales, confirmSale, openSale, takeSale, wayToPay} from '../sale-checkout';
@@ -97,11 +97,12 @@ export const eventRoutes = new Hono()
     const signedIn = viewer.state === 'user' && viewer.id !== null;
     // The site owner's account has no address: theirs is the one in Booking settings, and without one they get no email.
     const email = signedIn ? normalizeEmail(viewer.email || (await ownerAddress(db))) : input.email;
-    const [over, event, settings] = await Promise.all([
+    const [over, event, settings, emails] = await Promise.all([
       // As a booking: an account's own, a visitor's by where they are, and by the address they typed (it gets an email).
       signedIn ? overLimit(c, db, {kind: 'book', account: viewer.id!}) : overLimit(c, db, {kind: 'book'}, ...(email ? [{kind: 'guestEmail' as const, key: email}] : [])),
       db.event.findFirst({where: {slug: c.req.param('slug'), status: {not: 'DRAFT'}}, select: {id: true, kinds: {select: {id: true, priceKey: true}}}}),
       loadBookingSettings(db),
+      signedIn ? false : emailsGoOut(db),
     ]);
     if (over) return tooMany(c);
     if (!event) return noEvent(c);
@@ -122,13 +123,21 @@ export const eventRoutes = new Hono()
       const way = await wayToPay(c, db, kind.priceKey, 'any', input.quantity);
       if (way instanceof Response) return way;
     }
+    // As for a booking (`check` in routes/bookings.ts): the page doesn't say whether a typed address had a ticket; its own mailbox does.
+    const check = !signedIn && kind.priceKey === null && emails;
+    const attempt = {scope: `event:${event.id}:${signedIn ? viewer.id : (await sha256Hex(email!)).slice(0, 40)}`, key, request: {kindId: kind.id, quantity: input.quantity, name}};
     try {
       const {value, replayed} = await idempotent(
         db,
-        {scope: `event:${event.id}:${signedIn ? viewer.id : (await sha256Hex(email!)).slice(0, 40)}`, key, request: {kindId: kind.id, quantity: input.quantity, name}},
+        attempt,
         tx => takeSeats(tx, {eventId: event.id, kindId: kind.id, quantity: input.quantity, name, email, userId: signedIn ? viewer.id! : null, locale: localeOf(c, settings)}, t)
-      );
-      if (!value.paid && !replayed) background(c, kickTicketEmails(value.id));
+      ).catch((error: unknown) => {
+        if (!check || !(error instanceof EventStop) || error.code !== 'already_signed_up') throw error;
+        if (error.instead) throw error.instead;
+        return idempotent(db, attempt, async () => ({id: 0, paid: false, heldUntil: null}));
+      });
+      if (!value.paid && !replayed) background(c, value.id ? kickTicketEmails(value.id) : sendTicketsTo(db, event.id, kind.id, email!));
+      if (check) return c.json({path: null, pay: false, heldUntil: null, check: true}, 201);
       return c.json({path: await ticketPath(value.id), pay: value.paid, heldUntil: value.heldUntil}, 201);
     } catch (error) {
       if (error instanceof EventStop) return eventStopped(c, error);

@@ -68,13 +68,16 @@ describe.skipIf(!DATABASE_URL)('per-host rules of a team service (integration, r
 
       const first = await book({location: 0, email: 'first@example.test'});
       expect(first.status).toBe(201);
-      expect((first.json.booking as {location: object}).location).toEqual({kind: 'LINK', value: LINKS.ana});
+      // Where it is depends on whose turn it was: a visitor reads it in their email only.
+      expect((first.json.booking as {location: object}).location).toEqual({kind: 'LINK', value: null});
       expect(mailTo('first@example.test', 'Booking confirmed')?.text ?? mailTo('first@example.test', '')?.text).toContain(LINKS.ana);
       // Ana is taken: Ben has no place of his own.
       const second = await book({location: 0, email: 'second@example.test'});
-      expect((second.json.booking as {location: object}).location).toEqual({kind: 'LINK', value: LINKS.service});
+      expect(second.status).toBe(201);
+      expect(await db.booking.findFirstOrThrow({where: {email: 'second@example.test'}})).toMatchObject({locationKind: 'LINK', locationValue: LINKS.service});
       const inPerson = await book({location: 1, start: slot(14), email: 'there@example.test'});
-      expect((inPerson.json.booking as {location: object}).location).toEqual({kind: 'IN_PERSON', value: '2 Low Road'});
+      expect(inPerson.status).toBe(201);
+      expect(await db.booking.findFirstOrThrow({where: {email: 'there@example.test'}})).toMatchObject({locationKind: 'IN_PERSON', locationValue: '2 Low Road'});
 
       const booking = await db.booking.findFirstOrThrow({where: {email: 'first@example.test'}, select: {id: true}});
       const placeOf = async () => (await db.booking.findUniqueOrThrow({where: {id: booking.id}, select: {locationValue: true}})).locationValue;
@@ -127,7 +130,7 @@ describe.skipIf(!DATABASE_URL)('per-host rules of a team service (integration, r
       expect(page.json.appointment).toMatchObject({assignment: 'FIXED_ROTATING', host: {name: 'Ana'}});
       const made = await book({email: 'a@example.test'});
       expect(made.status).toBe(201);
-      expect((made.json.booking as {host: string}).host).toBe('Ana and Ben');
+      expect((made.json.booking as {host: string | null}).host).toBeNull();
       expect(await hostsOf('a@example.test')).toMatchObject({host: pool[1], all: [pool[0], pool[1]], counted: [pool[1]]});
       expect(await counts(id)).toEqual([0, 1, 0]);
       expect(new Set(emails.filter(e => e.subject?.startsWith('New booking')).map(e => e.to))).toEqual(new Set(['ana@example.test', 'ben@example.test']));

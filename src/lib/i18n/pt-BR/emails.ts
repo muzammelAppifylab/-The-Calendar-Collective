@@ -102,6 +102,9 @@ export const emails: Same<typeof source> = {
     many: 'Você pediu os links dos seus agendamentos. Abra um deles para ver e alterar o agendamento.',
     other: 'Você pediu os links dos seus agendamentos. Abra um deles para ver e alterar o agendamento.',
   },
+  'mail.twice.subject': 'Nada novo foi agendado: {title}',
+  'mail.twice': 'Alguém, provavelmente você, tentou agendar {title} para {when} com este e-mail. Nada novo foi agendado, porque este e-mail já tem um agendamento ou pedido para o mesmo serviço.',
+  'mail.twice.change': 'Para ver ou alterar, abra abaixo.',
   'mail.ignore': 'Se não foi você que pediu, pode ignorar este e-mail.',
 
   'mail.set.confirmed.subject': {one: 'Confirmado: seu agendamento', many: 'Confirmados: seus {count} agendamentos', other: 'Confirmados: seus {count} agendamentos'},

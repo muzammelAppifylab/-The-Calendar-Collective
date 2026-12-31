@@ -223,6 +223,7 @@ export async function hostHours(db: Pick<PrismaClient, 'user' | 'availabilitySch
     bookingLayout: 'MONTH',
     payWhere: 'ONLINE',
     oneOff: true,
+    allowRepeat: false,
     maxUpcoming: null,
     allowCancel: true,
     allowMove: true,

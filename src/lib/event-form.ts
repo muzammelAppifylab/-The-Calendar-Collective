@@ -77,6 +77,18 @@ export function bindEventForm(form: HTMLFormElement): void {
 
   const guest = form.elements.namedItem('email') !== null;
   bindForm(form, {
+    // The same words whether or not that address had a ticket: only its mailbox says.
+    done: message => {
+      const title = document.createElement('strong');
+      title.textContent = t('event.check');
+      const said = document.createElement('p');
+      said.className = 'notice';
+      said.tabIndex = -1;
+      said.setAttribute('role', 'status');
+      said.append(title, ' ', message ?? '');
+      form.replaceWith(said);
+      said.focus();
+    },
     rules: {kindId: [value => (value ? null : t('event.choose'))], ...(guest ? {name: [rules.required(t('form.name')), rules.maxLength(80, t('form.max', {max: 80}))], email: [rules.required(t('form.emailNeeded')), rules.email(t('form.email')), rules.maxLength(254, t('form.max', {max: 254}))]} : {})},
     pendingLabel: t('start.sending'),
     submit: async values => {
@@ -84,6 +96,7 @@ export function bindEventForm(form: HTMLFormElement): void {
       const attempt = ['event', slug, body];
       const {res, data, result} = await postJson(siteFetch, `/site-api/events/by-slug/${encodeURIComponent(slug)}/sign-up`, body, {'idempotency-key': attemptKey(attempt), ...languageHeader()});
       if (res && res.status < 500) forgetAttempt(attempt);
+      if (result.ok && data?.check === true) return {ok: true, message: t('event.checkLede', {email: values.email ?? ''})};
       if (!result.ok || typeof data?.path !== 'string' || !data.path.startsWith('/ticket/')) return result.ok ? {ok: false, message: t('form.failed')} : result;
       if (data.pay && typeof data.heldUntil === 'string') keep(slug, {path: data.path, until: data.heldUntil});
       return {ok: true, redirect: data.pay ? `${data.path}?pay` : data.path};

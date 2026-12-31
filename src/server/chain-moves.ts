@@ -67,7 +67,7 @@ export const chainSpan = (chain: Chain, start: Date) => ({start, end: new Date(s
 export const seatsOf = (chain: Chain) => chain.parts.map(p => ({appointmentId: p.appointmentId, startMs: p.startsAt.getTime()}));
 
 /** The free times of the whole chain, said as times of the booking somebody is moving. */
-export async function chainMoveSlots(db: PrismaClient, chain: Chain, range: {start: Date; end: Date}, now: Date, withHolds: boolean): Promise<ComputedSlot[]> {
+export async function chainMoveSlots(db: PrismaClient, chain: Chain, range: {start: Date; end: Date}, now: Date, withHolds: boolean | {but: string}): Promise<ComputedSlot[]> {
   const {offsetMin, durationMin} = chain.links[chain.at]!;
   const shifted = {start: new Date(range.start.getTime() - offsetMin * MINUTE), end: new Date(range.end.getTime() - offsetMin * MINUTE)};
   const slots = await chainSlots(db, chain.links, shifted, now, {moving: seatsOf(chain), withHolds});

@@ -104,6 +104,9 @@ export const emails = {
     one: 'You asked for the link to your booking. Open one to see it and to change it.',
     other: 'You asked for the links to your bookings. Open one to see it and to change it.',
   },
+  'mail.twice.subject': 'Nothing new was booked: {title}',
+  'mail.twice': 'Somebody, probably you, tried to book {title} for {when} with this email address. Nothing new was booked, because this address already has a booking or a request for it.',
+  'mail.twice.change': 'To see it or change it, open it below.',
   'mail.ignore': "If you didn't ask for this, you can ignore this email.",
 
   'mail.set.confirmed.subject': {one: 'Confirmed: your {count} bookings', other: 'Confirmed: your {count} bookings'},
