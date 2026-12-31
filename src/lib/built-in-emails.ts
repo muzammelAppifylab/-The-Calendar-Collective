@@ -37,11 +37,11 @@ export const BUILT_IN_EMAILS: readonly BuiltInEmail[] = [
   {id: 'no_show', group: 'visit', when: 'When marked as a no-show', guest: 'We missed you', host: null, turns: 'noShow'},
   {id: 'rescheduled', group: 'changes', when: 'When it is rescheduled', guest: 'The new time', host: 'The new time'},
   {id: 'cancelled', group: 'changes', when: 'When it is cancelled', guest: 'Cancelled', host: 'Cancelled', turns: 'cancelled'},
-  {id: 'changed', group: 'changes', when: 'When the host or the place changes', guest: 'The new host, address, number or link', host: 'The same, always sent'},
+  {id: 'changed', group: 'changes', when: 'When the host or the place changes', guest: 'The new host, address, number or link', host: 'The same change'},
   {id: 'requested', group: 'requests', when: 'When a request comes in', guest: 'Request sent', host: 'New request, to answer'},
   {id: 'approved', group: 'requests', when: 'When a request is approved', guest: 'Confirmation', host: 'New booking'},
   {id: 'declined', group: 'requests', when: 'When a request is declined or not answered', guest: 'Not booked', host: 'Only when nobody answered'},
-  {id: 'refund_owed', group: 'payments', when: 'When a refund is owed', guest: 'In the “Cancelled” email', host: 'In the “Cancelled” email, always sent'},
+  {id: 'refund_owed', group: 'payments', when: 'When a refund is owed', guest: 'In the “Cancelled” email', host: 'In the “Cancelled” email'},
 ];
 
 /** An own email this soon after the moment comes together with the built-in one. */
