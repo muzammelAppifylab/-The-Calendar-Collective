@@ -247,6 +247,7 @@ export const pages: Same<typeof source> = {
   'manage.cancelNo': 'Manter meu agendamento',
   'manage.unpaid': 'Este agendamento está aguardando o pagamento. Ele será confirmado assim que o pagamento for concluído.',
   'manage.isCancelled': 'Este agendamento foi cancelado.',
+  'manage.refund': 'Seu pagamento será reembolsado.',
   'manage.bookAgain': 'Agendar outro horário',
   'manage.moveYes': 'Confirmar novo horário',
   'manage.moveNo': 'Manter o horário atual',

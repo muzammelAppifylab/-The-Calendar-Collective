@@ -102,6 +102,19 @@ describe.skipIf(!DATABASE_URL)('round robin and collective (integration, real Po
     return (made.json.appointment as {id: number}).id;
   };
 
+  it('the activity log says the hosts changed only when they did', async () => {
+    const id = await makePool();
+    const lines = () => db.auditEvent.count({where: {action: 'appointment_pool_changed'}});
+    const save = async (body: Record<string, unknown>) => expect((await admin.request('PATCH', `/site-api/appointments/manage/${id}`, body)).status).toBe(200);
+    // The form sends its hosts on every save.
+    await save({title: 'New name', hosts: [...pool].reverse().map(userId => ({userId}))});
+    expect(await lines()).toBe(0);
+    await save({hosts: pool.map((userId, i) => ({userId, priority: i ? 3 : 5}))});
+    expect(await lines()).toBe(1);
+    await save({hosts: pool.slice(1).map(userId => ({userId}))});
+    expect(await lines()).toBe(2);
+  });
+
   it('50 people racing for one round-robin slot over 5 hosts: 5 bookings, one per host, no deadlock', async () => {
     const id = await makePool();
     expect(await startsOn('team-call')).toContain(slot());

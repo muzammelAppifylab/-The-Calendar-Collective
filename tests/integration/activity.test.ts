@@ -3,7 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {app} from '../../src/server/app';
 import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
-type Event = {action: string; actor: {id: number; name: string} | null};
+type Event = {action: string; actor: {id: number; name: string} | null; targetName: string | null};
 
 /** `GET /site-api/activity`: the filtered audit log, against a real Postgres. */
 describe.skipIf(!DATABASE_URL)('activity (integration, real Postgres)', () => {
@@ -51,6 +51,12 @@ describe.skipIf(!DATABASE_URL)('activity (integration, real Postgres)', () => {
 
     expect((await owner.get('/site-api/activity?kind=passwords')).status).toBe(422);
     expect((await owner.get('/site-api/activity?period=year')).status).toBe(422);
+  });
+
+  it('names the schedule a line is about', async () => {
+    expect((await owner.post('/site-api/schedules', {name: 'Mornings', timezone: 'UTC', weeklyHours: [], dateOverrides: []})).status).toBe(201);
+    const events = (await owner.get('/site-api/activity')).json.events as Event[];
+    expect(events.find(e => e.action === 'schedule_created')?.targetName).toBe('Mornings');
   });
 
   it('pages newest first with a keyset', async () => {

@@ -369,10 +369,15 @@ function Shell() {
   /** Opened by its address, without what its menu item asks for: say so once, instead of a screen full of refusals. */
   const here = [...NAV_GROUPS.flatMap(group => group.items), SETTINGS_ITEM].find(item => item.to === at);
   const closed = Boolean(abilities && here && !allowed(here, abilities));
+  /** Only one of its tools is on: the menu names that one, as its page does. */
+  const labelOf = (item: NavItem) => {
+    const tools = item.to === '/payments' ? SELLING_TABS.filter(tool => extras.includes(tool.extra)) : [];
+    return tools.length === 1 ? tools[0]!.label : item.label;
+  };
   const navLink = (item: NavItem) => (
     <Link key={item.to} to={item.to} className="app-nav-link" activeOptions={{exact: item.exact ?? false}}>
       <Icon name={item.icon} size={18} />
-      {item.label}
+      {labelOf(item)}
     </Link>
   );
   return (

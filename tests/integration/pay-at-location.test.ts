@@ -133,11 +133,18 @@ describe.skipIf(!DATABASE_URL)('paid at the location (integration, real Postgres
     expect(await db.booking.findUniqueOrThrow({where: {id: first!.id}, select: {status: true, needsRefund: true}})).toEqual({status: 'CANCELLED', needsRefund: false});
     // Nothing is left to pay on it.
     expect((await paid(first!.id, 'cash')).status).toBe(409);
+    const refunds = async () => ((await member.get('/site-api/bookings/mine')).json.items as {id: number; refund: string | null}[]).sort((a, b) => a.id - b.id).map(b => [b.id, b.refund]);
+    // The client reads what happens to their money: nothing was paid yet.
+    expect(await refunds()).toEqual([[first!.id, null], [second!.id, null]]);
     await paid(second!.id, 'card');
+    expect(await refunds()).toEqual([[first!.id, null], [second!.id, 'if_cancelled']]);
     // The client cancels theirs, before the cut-off.
-    expect((await member.post(`/site-api/bookings/mine/${second!.id}/cancel`, {})).status).toBe(200);
+    const cancelled = await member.post(`/site-api/bookings/mine/${second!.id}/cancel`, {});
+    expect([cancelled.status, (cancelled.json.booking as {refund: string}).refund]).toEqual([200, 'owed']);
+    expect(await refunds()).toEqual([[first!.id, null], [second!.id, 'owed']]);
     expect(await db.booking.findUniqueOrThrow({where: {id: second!.id}, select: {status: true, needsRefund: true}})).toEqual({status: 'CANCELLED', needsRefund: true});
     expect((await owner.post(`/site-api/bookings/admin/${second!.id}/refunded`, {})).status).toBe(200);
+    expect(await refunds()).toEqual([[first!.id, null], [second!.id, 'sent']]);
   });
 
   it('staff book it: owed the same way', async () => {

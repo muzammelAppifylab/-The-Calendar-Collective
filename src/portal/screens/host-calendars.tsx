@@ -382,11 +382,11 @@ export function HostCalendarsCard({hostId, readOnly}: {hostId: number | null; re
   const mayCancel = Boolean(abilities?.manageBookings || (abilities?.manageOwnBookings && (hostId === null || hostId === me.data?.viewer.id)));
   const fullUp = calendars.length >= L.calendars;
   return (
-    <Card title="Calendars" description="What is in your calendars blocks bookings, and each booking is added to one of them.">
+    <Card title="Calendars" description="A time that is busy in a connected calendar can’t be booked. New bookings can be added to one Google calendar.">
       {query.isPending ? (
         <LoadingBlock rows={2} />
       ) : query.error ? (
-        <ErrorNote error={query.error} title="Your calendars could not load" />
+        <ErrorNote error={query.error} title="The calendars could not load" />
       ) : !data ? null : (
         <div className="form-stack">
           {calendars.length > 0 ? (

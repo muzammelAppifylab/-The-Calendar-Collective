@@ -67,7 +67,8 @@ const zoneLabel = (tz: string) => tz.replaceAll('_', ' ');
 const when = (b: Pick<BookingView, 'startsAt' | 'endsAt' | 'timezone'>) => {
   try {
     const day = new Intl.DateTimeFormat(t.tag, {weekday: 'short', day: 'numeric', month: 'short', timeZone: b.timezone}).format(new Date(b.startsAt));
-    const time = new Intl.DateTimeFormat(t.tag, {hour: 'numeric', minute: '2-digit', timeZone: b.timezone});
+    // The clock its emails and the ticket beside it have.
+    const time = new Intl.DateTimeFormat(clockTag(t), {...CLOCK, timeZone: b.timezone});
     return t('when.short', {date: day, from: time.format(new Date(b.startsAt)), to: time.format(new Date(b.endsAt))});
   } catch {
     return b.startsAt;
@@ -145,7 +146,11 @@ const closes = (() => {
   const at = new Date(booking.changesCloseAt);
   const before = Math.round((new Date(booking.startsAt).getTime() - at.getTime()) / 60_000);
   try {
-    const text = new Intl.DateTimeFormat(t.tag, {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: booking.timezone}).format(at);
+    const day = {weekday: 'short', day: 'numeric', month: 'short', timeZone: booking.timezone} as const;
+    const text =
+      t.tag === clockTag(t)
+        ? new Intl.DateTimeFormat(t.tag, {...day, ...CLOCK}).format(at)
+        : `${new Intl.DateTimeFormat(t.tag, day).format(at)}, ${new Intl.DateTimeFormat(clockTag(t), {...CLOCK, timeZone: booking.timezone}).format(at)}`;
     return {text, before: before > 0 ? t('span.before', {length: cutoffIn(before, t)}) : t('span.start')};
   } catch {
     return {text: booking.changesCloseAt, before: cutoffIn(before, t)};
@@ -373,6 +378,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
                     <p id="cancel-q">
                       <strong>{t(request ? 'manage.takeBackAsk' : 'manage.cancelAsk')}</strong> {say(t('manage.cancelNote'))}
                     </p>
+                    {booking.refund === 'if_cancelled' && <p data-refund-note>{t('manage.refund')}</p>}
                     <div class="field" hidden={request}>
                       <label for="bk-cancel-reason">{t('manage.reason')}</label>
                       <textarea id="bk-cancel-reason" rows="2" maxlength={BOOKING_LIMITS.cancelNote} data-cancel-reason aria-describedby="bk-cancel-reason-hint"></textarea>
@@ -396,7 +402,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
                 <p class="bk-details-foot">{t('manage.unpaid')}</p>
               ) : booking.status === 'CANCELLED' ? (
                 <p class="bk-details-foot">
-                  {t('manage.isCancelled')} {booking.appointment.bookAgain && <a href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>{t('manage.bookAgain')}</a>}
+                  {t('manage.isCancelled')} {booking.refund === 'owed' ? t('manage.refund') : booking.refund === 'sent' ? `${t('outcome.refundedTitle')}.` : ''} {booking.appointment.bookAgain && <a href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>{t('manage.bookAgain')}</a>}
                 </p>
               ) : null}
             </div>
@@ -551,7 +557,8 @@ const withHost = cut(t('done.with', {host: SLOT}));
         const text = badge.querySelector('[data-status-text]');
         if (text) text.textContent = t(root.dataset.request ? 'manage.takenBack' : 'status.CANCELLED');
       }
-      say(t(root.dataset.request ? 'manage.takenBackDone' : 'manage.cancelDone'));
+      const refund = (data?.booking as BookingView | undefined)?.refund === 'owed' ? q('[data-refund-note]')?.textContent : null;
+      say([t(root.dataset.request ? 'manage.takenBackDone' : 'manage.cancelDone'), refund].filter(Boolean).join(' '));
       statusLine.tabIndex = -1;
       statusLine.focus();
     });

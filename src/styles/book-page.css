@@ -600,9 +600,9 @@ body:has(.book-page) {
   justify-items: center;
   align-content: start;
   gap: 2px;
-  width: 7.5rem;
+  min-width: 7.5rem;
   margin: 0;
-  padding: var(--space-3) var(--space-2);
+  padding: var(--space-3);
   border-radius: var(--radius);
   background: var(--t-soft, var(--accent-soft));
   color: var(--t-ink, var(--accent-text));

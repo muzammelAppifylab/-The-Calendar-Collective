@@ -247,6 +247,7 @@ export const pages: Same<typeof source> = {
   'manage.cancelNo': 'Garder ma réservation',
   'manage.unpaid': 'Cette réservation attend son paiement. Elle sera confirmée dès que le paiement aura abouti.',
   'manage.isCancelled': 'Cette réservation est annulée.',
+  'manage.refund': 'Votre paiement vous sera remboursé.',
   'manage.bookAgain': 'Réserver un autre créneau',
   'manage.moveYes': 'Confirmer le nouvel horaire',
   'manage.moveNo': 'Garder l’horaire actuel',
