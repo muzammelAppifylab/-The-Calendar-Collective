@@ -8,8 +8,8 @@ import {Card, ErrorNote, LoadingBlock, Notice, Switch, useToast} from '../ui';
 
 /** Text reminders (a card under the booking emails, `/site-api/text-reminders`): one switch; the keys are site secrets. */
 const WHAT: Record<TextReminders['keys'][number]['name'], string> = {
-  TWILIO_ACCOUNT_SID: 'your Account SID, it starts with AC',
-  TWILIO_AUTH_TOKEN: 'your Auth Token',
+  TWILIO_ACCOUNT_SID: 'your Account SID, under Account Info in the Twilio Console; it starts with AC',
+  TWILIO_AUTH_TOKEN: 'your Auth Token, under Account Info in the Twilio Console',
   TWILIO_FROM: 'the Twilio number that sends, like +447700900123',
 };
 
@@ -42,7 +42,7 @@ export function TextRemindersCard() {
           {/* The keys are kept where only the owner of the site can open them. */}
           {wrong.length > 0 && !me?.viewer.platformOwner && (
             <Notice tone={data.on ? 'warning' : 'info'} title="Not set up yet">
-              Texts are sent with the site owner’s own Twilio account. Once the owner has added it on this screen, you can turn them on here.
+              Texts are sent with the site owner’s own Twilio account. Ask the owner to open this screen: it says which keys to add. Then you can turn them on here.
             </Notice>
           )}
           {wrong.length > 0 && me?.viewer.platformOwner && (

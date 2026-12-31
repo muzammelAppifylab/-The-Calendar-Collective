@@ -274,6 +274,7 @@ function WebhookDrawer({open, editing, onClose}: {open: boolean; editing: Webhoo
 function SlackCard({slack, readOnly}: {slack: SlackNotices; readOnly: boolean}) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const owner = useMe().data?.viewer.platformOwner === true;
   const refresh = () => queryClient.invalidateQueries({queryKey: ['webhooks']});
   const on = slack.status === 'active';
   const turn = useMutation({
@@ -297,12 +298,18 @@ function SlackCard({slack, readOnly}: {slack: SlackNotices; readOnly: boolean}) 
       <div className="form-stack">
         {slack.link !== 'ready' && (
           <Notice tone={slack.link === 'invalid' || on ? 'warning' : 'info'} title={slack.link === 'invalid' ? 'This is not a Slack link' : 'Add your Slack link first'}>
-            In Slack, add the app “Incoming Webhooks” and copy its link. It starts with https://hooks.slack.com/. Then open this app’s Secrets page in the dashboard where you manage this site and save the link as <code>{slack.secretName}</code>. Anybody with the link can write in your channel, so never paste it anywhere else.
+            {owner ? (
+              <>
+                In Slack, add the app “Incoming Webhooks” and copy its link. It starts with https://hooks.slack.com/. Then open this app’s Secrets page in the dashboard where you manage this site and save the link as <code>{slack.secretName}</code>. Anybody with the link can write in your channel, so never paste it anywhere else.
+              </>
+            ) : (
+              'Only the site owner can add the link from Slack. Ask the owner to open this screen: it says how. Then you can turn Slack on here.'
+            )}
           </Notice>
         )}
         {(slack.status === 'failing' || slack.status === 'gone') && (
           <Notice tone="warning" title="Slack was turned off">
-            The messages did not arrive. Make a new link in Slack, save it on the Secrets page, then turn Slack on again.
+            {owner ? 'The messages did not arrive. Make a new link in Slack, save it on the Secrets page, then turn Slack on again.' : 'The messages did not arrive. Ask the site owner to add a new link from Slack, then turn Slack on again.'}
           </Notice>
         )}
         <Switch label="Send messages to Slack" checked={on} pending={turn.isPending} disabled={readOnly || (!on && slack.link !== 'ready')} onChange={next => turn.mutate(next)} />
