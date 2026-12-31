@@ -99,7 +99,7 @@ export function Profile() {
     <div className="app-page app-page-narrow screen-profile">
       <PageHeader
         title="Your page"
-        description="One public page with every appointment you list. Share it, or a single appointment's own link."
+        description="One public page with every service you list. Share it, or a single service's own link."
         actions={
           saved?.slug ? (
             <>
@@ -142,7 +142,7 @@ export function Profile() {
               <Notice tone="info" title="No page yet">
                 {readOnly
                   ? 'This host has no public page yet.'
-                  : 'Choose its address and save: your page goes up at once with every Live, Public appointment you host.'}
+                  : 'Choose its address and save: your page goes up at once with every Live, Public service you host.'}
               </Notice>
             )}
             <ReadOnlyFields readOnly={readOnly}>

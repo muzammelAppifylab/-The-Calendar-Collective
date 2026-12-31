@@ -60,7 +60,7 @@ in `src/server/automations.ts`.
 | `site:webhook:read` | `seeWebhooks` | nobody (owners hold `*`) | SEE the webhooks and their deliveries, never change, test or rotate them, never a secret (only `secretHint`) |
 | `site:api_key:manage` | `manageApiKeys` | nobody (owners hold `*`) | make keys for the public API and AI assistants that act as them; see and remove every key (`docs/PUBLIC-API.md`) |
 | `site:payments:manage` | `managePayments` | admin | pick how paid bookings are paid (the platform, or the owner's own Ezypay, Stripe or PayPal) and manage that provider's prices |
-| `site:payments:view` | `seePayments` | admin (and the read-only demo role) | see how the site is paid (Settings › How you get paid), and packages, coupons and payment links, without changing anything |
+| `site:payments:view` | `seePayments` | admin (and the read-only demo role) | see how the site is paid (Settings › Payments), and packages, coupons and payment links, without changing anything |
 
 **Host** is a ready-made role: the five `_own` permissions above, for a staff member who runs their own services
 (`20261222090000_everyday_booking_cases`). Admins hold the same five, so that they can give the role to somebody
@@ -932,8 +932,8 @@ GETs are also **read** (`site:setup:read`: any host's, read-only); the writes ne
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/schedules?ownerId=` | `{items: ScheduleSummary[]}` (`id, ownerId, name, timezone, isDefault, appointmentCount, updatedAt`), the default first; at most 20 a host; default me; another host needs `manage` or `site:setup:read` (else 404) |
-| `GET /site-api/schedules/:id` | `{schedule: ScheduleDetail}` (+ `weeklyHours`, `dateOverrides` as on an appointment); 404 |
+| `GET /site-api/schedules?ownerId=` | `{items: ScheduleSummary[]}` (`id, ownerId, name, timezone, isDefault, appointmentCount, updatedAt, weeklyHours`), the default first; at most 20 a host; default me; another host needs `manage` or `site:setup:read` (else 404) |
+| `GET /site-api/schedules/:id` | `{schedule: ScheduleDetail}` (+ `dateOverrides`, `trips` as on an appointment); 404 |
 | `POST /site-api/schedules` | body `{ownerId?, name (1–60), timezone, isDefault?, weeklyHours, dateOverrides, trips?}` (hours as on an appointment; `trips`: ≤ 10 `{from, until, timezone}`, days its weekly hours are read in that zone); 201 `{schedule}`; 409 `too_many_schedules` (20); 422; 404 another host without `manage`; audited |
 | `PATCH /site-api/schedules/:id` | any of `name, timezone, isDefault: true, weeklyHours, dateOverrides`; a list REPLACES the whole list; clears every linked appointment's cached view; `{schedule}`; 422 `isDefault: false` on the default (make another the default instead); 404 |
 | `DELETE /site-api/schedules/:id` | `{ok: true}`; 409 `schedule_in_use` while an appointment links it; deleting the default makes the host's oldest other schedule the default; 404; audited |
@@ -1098,7 +1098,7 @@ person from then on, with what colleagues saved about them (their email stays ma
 private things out of the notes. A name, phone or company staff wrote wins over the booking's.
 
 ### `GET /site-api/contacts?search=&list=&company=&favourites=1&cursor=`
-`search` (≤ 80): the start of a first name, last name, full name, account name or company; the start of an address
+`search` (≤ 80): any part of a first name, last name, full name, account name or company; the start of an address
 only with `site:booking:emails` (`\`, `%`, `_` match themselves). `list`: a list's id; `company`: exactly, whatever
 the case; `favourites`: my own. 25 a page: accounts first (by id), then guests (by address), then people who
 haven't booked (by id); `cursor` is the last row's `id`.
@@ -1117,6 +1117,10 @@ haven't booked (by id); `cursor` is the last row's `id`.
 ```
 ONE statement: it walks accounts on `bookings (user_id, id)` and guests on `bookings (email, id)`, grouping as
 it goes and stopping after a page (both index scans stop after 26 people; a search reads on until 26 match).
+
+### `GET /site-api/contacts/company-names?search=`
+The companies already written on the people I may see (`site:booking:read` / `_own`), to pick from while typing:
+`{items: string[]}`, at most 8, one per spelling whatever the case. 422 an empty search or over 120.
 
 ### `GET /site-api/contacts/:id?cursor=`
 `{contact, bookings: [{id, status, startsAt, endsAt, appointment: {id, title}, hasNote}], nextCursor}`:
@@ -1220,6 +1224,7 @@ now, not archived), so an appointment keeps charging when the owner switches and
 | `PUT /site-api/payments` | `{provider: 'platform' \| 'ezypay' \| 'stripe' \| 'paypal'}` → `{provider}`; `409 provider_not_ready` unless every key is set and usable here (a live key in the Preview is not); audited (`payments_provider_changed`) |
 | `POST /site-api/payments/prices` | `{key, name, amount: "49.50", currency: "USD", requestKey}` (one-time only; `requestKey` 16–64 chars, one per form opening) → 201 `{price}`. Stripe and Ezypay make it there with idempotency key `price:<requestKey>`; PayPal's is kept here (its Orders API takes the stored amount). `409 provider_not_ready` (pick is `platform` or not ready) · `409` key on sale already (checked before the provider is called) · `502/503 provider_error` · 422; audited |
 | `POST /site-api/payments/prices/:id/archive` | `{price}`: stops selling it (a new amount is a new price); audited |
+| `POST /site-api/payments/price-request` | `site:appointment:manage` / `_own`: `{name (≤ 120), amount: "49.50", currency, note? (≤ 500)}` → `{ok}`: emails the site owner, who alone can add a price to the built-in payments. Only to the address the owner saved (`409 no_email` without one), never one from the request; `409 own_provider` when the site sells through the owner's own Stripe, PayPal or Ezypay (a price is made in Settings); the same request on the same day is one email; `429` (counted with `message`); `503 email_not_sent`; audited (`payments_price_asked`) |
 | `GET /site-api/payments/selling` | PUBLIC: `{provider, prices: [{key, name, amountCents, currency, interval}]}`: the picked provider's prices on sale now (`[]` for `platform`: the booking page reads the platform catalogue) |
 | `GET /site-api/provider-checkout/:id` | signed in, the buyer's own (else 404): THE confirm for `/thanks-provider/`: re-reads the payment from the provider (PayPal: captures an approved order once, request id `capture:<id>`), checks ref, mode, price, amount and currency against the stored row, then settles the booking like the built-in checkout (`paid_slot_taken` + `needsRefund` when the time was taken). `{checkout: {id, provider, mode, status: open\|paid\|failed\|refunded, amountCents, currency}, booking}`. `booking` has the same shape as in `GET /site-api/checkout/:id` |
 | `GET /site-api/provider-checkout/:id/status` | `{status}`: the stored status only (no provider call), for the booking page while the payment window is open |
@@ -1425,8 +1430,11 @@ Words, limits and types: `src/lib/events.ts`. Not a service: no hours, no host, 
 - `/site-api/checkout`: the template's payments routes (`src/server/routes/checkout.ts`, `docs/agent/payments.md`).
 - `/site-api/role-access/*` (`site:role:read`, changes `site:user:update`): who has a role, and invitations to one
   (`src/server/routes/role-access.ts`).
-- `GET /site-api/activity?before=&kind=&period=&who=` (`site:audit:read`): the audit log, filtered
+- `GET /site-api/activity?before=&kind=&period=&who=&work=1` (`site:audit:read`): the audit log, filtered; `work=1` leaves
+  out sign-ins; `targetName` is the service (a one-client link's too), booking or client by name for `site:booking:read`
   (`src/server/routes/activity.ts`).
+- `GET /site-api/people?name=&status=&before=` (`site:user:read`): accounts by part of a name, 25 a page; addresses masked as
+  in `/admin/users` (`src/server/routes/people.ts`).
 
 ## Staff: analytics (`site:booking:read` / `_own`)
 

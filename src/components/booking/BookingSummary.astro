@@ -2,8 +2,7 @@
 /**
  * The details column of the booking panel (docs/design/MOBBIN-REFERENCES.md › 1,
  * DESIGN-SYSTEM.md › 6.5): host avatar + name, the title in the display face with the
- * type chip (in the type's colour, `.tag-N`), then quiet icon rows: duration (the view's
- * one italic flourish), location, price, seats and the time zone select (`[data-tz-host]`,
+ * type chip (in the type's colour, `.tag-N`), then quiet icon rows: duration, location, price, seats and the time zone select (`[data-tz-host]`,
  * filled by the picker). Once a time is picked, `.summary-when` shows it (filled by the
  * page script, `[data-when]`). Needs `booking.css` + `book-page.css` on the page.
  */
@@ -63,7 +62,7 @@ const paragraphs = a.description
   <dl class="facts">
     <div class="fact">
       <dt><Icon name="clock" size={16} /><span class="visually-hidden">{t('word.duration')}</span></dt>
-      <dd><span class="fact-duration">{duration}</span></dd>
+      <dd>{duration}</dd>
     </div>
     <div class="fact">
       <dt>

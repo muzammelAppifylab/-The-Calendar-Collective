@@ -64,7 +64,7 @@ export async function tellEmptySearches(db: PrismaClient, now = new Date()): Pro
           '',
           'Open Availability and press “Why is a time missing?”: choose the service and a time, and it says what is in the way. Often it is too few hours, or a service that can’t be booked far enough ahead.',
           '',
-          'You get this at most once a week for each service. You can turn it off in Booking settings.',
+          'You get this at most once a week for each service. You can turn it off in Settings › Booking rules.',
         ].join('\n'),
         path: '/dashboard/availability',
       });

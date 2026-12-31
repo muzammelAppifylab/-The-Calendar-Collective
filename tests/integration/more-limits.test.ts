@@ -100,20 +100,26 @@ describe.skipIf(!DATABASE_URL)('more limits (integration, real Postgres)', () =>
       expect(await slotsOn(b.slug, same)).toEqual([]);
       expect((await book(b.slug, at(same, '09:00'))).status).toBe(409);
     }
+    // Nothing is bookable more than 365 days ahead, so early in a year the next one can't be reached yet.
     const next = `${year + 1}-02-10`;
-    expect((await slotsOn(b.slug, next)).length).toBe(8);
-    expect((await book(b.slug, at(next, '09:00'))).status).toBe(201);
-    expect((await book(a.slug, at(next, '12:00'))).status).toBe(409);
-    expect(await slotsOn(a.slug, `${year + 1}-03-10`)).toEqual([]);
+    const later = `${year + 1}-03-10`;
+    if (later < addDays(today(), 365)) {
+      expect((await slotsOn(b.slug, next)).length).toBe(8);
+      expect((await book(b.slug, at(next, '09:00'))).status).toBe(201);
+      expect((await book(a.slug, at(next, '12:00'))).status).toBe(409);
+      expect(await slotsOn(a.slug, later)).toEqual([]);
+    }
   });
 
   it('a year on a service counts that service only', async () => {
-    const year = Number(day.slice(0, 4)) + 1;
+    // Three days of one year, all within the 365 days that can be booked, whatever today is.
+    const start = Number(day.slice(5, 7)) <= 6 ? day : `${Number(day.slice(0, 4)) + 1}-02-01`;
+    const [first, second, third] = [start, addDays(start, 9), addDays(start, 98)];
     const [a, b] = [await create(host, {maxPerYear: 1}), await create(host, {title: 'Demo', slug: 'demo'})];
-    expect((await book(b.slug, at(`${year}-02-01`, '09:00'))).status).toBe(201);
-    expect((await book(a.slug, at(`${year}-02-10`, '09:00'))).status).toBe(201);
-    expect(await slotsOn(a.slug, `${year}-05-10`)).toEqual([]);
-    expect((await slotsOn(b.slug, `${year}-05-10`)).length).toBe(8);
+    expect((await book(b.slug, at(first, '09:00'))).status).toBe(201);
+    expect((await book(a.slug, at(second, '09:00'))).status).toBe(201);
+    expect(await slotsOn(a.slug, third)).toEqual([]);
+    expect((await slotsOn(b.slug, third)).length).toBe(8);
   });
 
   it('bounds are checked on both', async () => {

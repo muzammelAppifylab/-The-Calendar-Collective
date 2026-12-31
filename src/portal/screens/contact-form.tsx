@@ -4,12 +4,27 @@ import {useState} from 'react';
 import {normalizePhone} from '../../lib/booking';
 import {cleanFieldValue, cleanLine, CONTACT_LIMITS as L, type ContactCard, type ContactFieldDef, type ContactRow} from '../../lib/contacts';
 import {ApiError} from '../api';
-import {type CardPatch, contactApi, contactSetupQuery} from '../contact-api';
+import {type CardPatch, companiesQuery, contactApi, contactSetupQuery} from '../contact-api';
+import {usePaused} from '../shared';
 import {ItemForm} from './contact-setup';
 import {Button, Drawer, ErrorNote, Field, rules, Select, useForm, useToast} from '../ui';
 
 const PHONE_WRONG = 'Enter the phone number with its country code, like +44 20 7946 0000.';
 const phoneRule = (v: string) => (!v.trim() || normalizePhone(v) ? null : PHONE_WRONG);
+
+/** The company, suggesting the ones already saved: one company keeps one spelling. */
+function CompanyInput({field}: {field: ReturnType<ReturnType<typeof useForm<Record<string, string>>>['field']>}) {
+  const typed = usePaused(field.value.trim());
+  const saved = useQuery(companiesQuery(typed));
+  return (
+    <>
+      <input {...field} type="text" autoComplete="off" maxLength={L.company} list="saved-companies" />
+      <datalist id="saved-companies">
+        {saved.data?.items.filter(name => name !== field.value).map(name => <option key={name} value={name} />)}
+      </datalist>
+    </>
+  );
+}
 
 /** "Add contact": somebody who hasn't booked. */
 export function AddContact({onClose, onAdded}: {onClose: () => void; onAdded: (id: string) => void}) {
@@ -60,7 +75,7 @@ export function AddContact({onClose, onAdded}: {onClose: () => void; onAdded: (i
           <input {...form.field('phone')} type="tel" autoComplete="off" maxLength={32} />
         </Field>
         <Field id="f-company" label="Company" optional error={form.error('company')}>
-          <input {...form.field('company')} type="text" autoComplete="off" maxLength={L.company} />
+          <CompanyInput field={form.field('company')} />
         </Field>
         {add.error && !(add.error instanceof ApiError && Object.keys(add.error.fields).length) && <ErrorNote error={add.error} />}
       </div>
@@ -165,7 +180,7 @@ export function EditContact({contact, card, hidden, canSetUp, onClose}: {contact
           <input {...form.field('phone')} type="tel" autoComplete="off" maxLength={32} />
         </Field>
         <Field id="f-company" label="Company" optional error={form.error('company')}>
-          <input {...form.field('company')} type="text" autoComplete="off" maxLength={L.company} />
+          <CompanyInput field={form.field('company')} />
         </Field>
         {defs.map(d => (
           <Field key={d.id} id={`f-${own(d.id)}`} label={d.name} optional error={form.error(own(d.id))}>

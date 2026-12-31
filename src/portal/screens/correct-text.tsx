@@ -18,7 +18,7 @@ const FORM_LABELS: Record<string, string> = {zero: 'For none', one: 'For one', t
 type Item = Translations['items'][number];
 
 /**
- * Booking settings › Languages for clients › Correct a text: our wording of one text in one language, found by the words
+ * Settings › Look and words › Languages for clients › Correct a text: our wording of one text in one language, found by the words
  * somebody saw, changed or put back. Not there while clients read English only: English is what the others are made from.
  */
 export function CorrectText({settings, readOnly}: {settings: BookingSettings; readOnly: boolean}) {

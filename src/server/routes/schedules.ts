@@ -161,13 +161,13 @@ const summarySelect = {
   timezone: true,
   isDefault: true,
   updatedAt: true,
+  weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, orderBy: [{weekday: 'asc' as const}, {startMin: 'asc' as const}], take: L.weeklyHours},
   // How many appointments link it, in the same query (a subquery on `appointments_schedule_id_idx`).
   _count: {select: {appointments: true}},
 } satisfies Prisma.AvailabilityScheduleSelect;
 
 const detailSelect = {
   ...summarySelect,
-  weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, orderBy: [{weekday: 'asc' as const}, {startMin: 'asc' as const}], take: L.weeklyHours},
   dateOverrides: {select: {date: true, startMin: true, endMin: true}, orderBy: [{date: 'asc' as const}, {startMin: 'asc' as const}], take: L.dateOverrides},
   trips: {select: tripSelect, orderBy: {fromDate: 'asc' as const}, take: L.trips},
 } satisfies Prisma.AvailabilityScheduleSelect;
@@ -183,6 +183,7 @@ const toSummary = (row: SummaryRow): ScheduleSummary => ({
   isDefault: row.isDefault,
   appointmentCount: row._count.appointments,
   updatedAt: row.updatedAt.toISOString(),
+  weeklyHours: hoursOut({weeklyHours: row.weeklyHours, dateOverrides: []}).weeklyHours,
 });
 
 const toDetail = (row: DetailRow): ScheduleDetail => ({...toSummary(row), ...hoursOut(row), trips: row.trips.map(tripOf)});
@@ -297,7 +298,7 @@ export const scheduleRoutes = new Hono()
     const found = id ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: {in: people}})}, select: summarySelect}) : null;
     if (!found) return notFound(c);
     const inUse = () =>
-      c.json(problem('schedule_in_use', 'Appointments use this schedule. Give them other hours first, then delete it.'), 409);
+      c.json(problem('schedule_in_use', 'Services use this schedule. Give them other hours first, then delete it.'), 409);
     if (found._count.appointments > 0) return inUse();
     // Deleting the default hands it to the host's oldest other schedule, in the same transaction.
     const next = found.isDefault

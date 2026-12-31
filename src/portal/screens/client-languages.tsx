@@ -16,7 +16,7 @@ const nameOf = (lang: Lang) => {
 };
 
 /**
- * Booking settings › Languages for clients: the default, and the others they may choose. Each change applies at once, like a
+ * Settings › Look and words › Languages for clients: the default, and the others they may choose. Each change applies at once, like a
  * switch. Off to begin with: English alone, and nothing on the booking pages about it.
  */
 export function ClientLanguages({settings, readOnly}: {settings: BookingSettings; readOnly: boolean}) {

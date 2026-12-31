@@ -222,6 +222,7 @@ export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClos
     <Drawer
       open={open}
       onClose={onClose}
+      unsaved={false}
       title="Why is a time missing?"
       description="Choose a service and a time: this checks it the way the booking page does, and says what is in the way."
       onSubmit={event => {
@@ -248,7 +249,7 @@ export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClos
         <LoadingBlock rows={4} />
       ) : !chosen ? (
         <EmptyState icon="calendar" title="No services yet">
-          Make a service first, under Appointments.
+          Make a service first, under Services.
         </EmptyState>
       ) : (
         <div className="form-stack">

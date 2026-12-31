@@ -142,6 +142,7 @@ export function OneOffLinksDrawer({
       open={open}
       onClose={close}
       dismissible={!create.isPending}
+      unsaved={made ? false : undefined}
       title="Link for one client"
       description={
         appointment
@@ -174,7 +175,7 @@ export function OneOffLinksDrawer({
       }>
       <div className="form-stack">
         {appointment?.status === 'DRAFT' && (
-          <p className="muted">This appointment is a draft: its links book once it is live.</p>
+          <p className="muted">This service is a draft: its links book once it is live.</p>
         )}
         {!readOnly && (
           <>
@@ -210,7 +211,7 @@ export function OneOffLinksDrawer({
           </div>
         )}
         {!readOnly && !anyTimes && <p className="muted">If the client cancels, the use is not given back: make them a new link.</p>}
-        {full && !readOnly && !anyTimes && <p className="muted">This appointment has {L.linksPerAppointment} active links, the most it keeps. Revoke one to make another.</p>}
+        {full && !readOnly && !anyTimes && <p className="muted">This service has {L.linksPerAppointment} active links, the most it keeps. Revoke one to make another.</p>}
         {create.error && !fieldErrors && <ErrorNote error={create.error} title="No link made" />}
 
         {made && (
@@ -245,7 +246,7 @@ export function OneOffLinksDrawer({
             <LoadingBlock rows={2} />
           ) : !items.length ? (
             <EmptyState icon="link" title="No active links">
-              {readOnly ? 'This appointment has no links for one client right now.' : 'Make one above, then send it to the person who should book.'}
+              {readOnly ? 'This service has no links for one client right now.' : 'Make one above, then send it to the person who should book.'}
             </EmptyState>
           ) : (
             <ul className="one-off-list" aria-label="Active links">

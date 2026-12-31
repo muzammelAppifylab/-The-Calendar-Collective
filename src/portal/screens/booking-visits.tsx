@@ -37,7 +37,7 @@ export function BookingVisits({booking: b, canManage}: {booking: BookingAdminRow
             {data.visits.map(v => (
               <li key={v.id} aria-current={v.id === b.id ? 'true' : undefined}>
                 <span className="num">{`${chain ? `${v.title}, ` : ''}${formatWhen(v.startsAt)}`}</span>
-                {v.id === b.id ? <span className="muted">This one</span> : <BookingStatusBadge status={v.status} />}
+                {v.id === b.id ? <span className="muted">This one</span> : <BookingStatusBadge status={v.status} endsAt={v.endsAt} />}
               </li>
             ))}
           </ol>

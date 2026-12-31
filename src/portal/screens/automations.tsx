@@ -1,7 +1,7 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {type ReactNode, useMemo, useState} from 'react';
 
-import {AUTOMATION_LIMITS as L, type AutomationRule, describeConditions, describeWhen, type Recipient} from '../../lib/automations';
+import {AUTOMATION_LIMITS as L, type AutomationRule, describeConditions, describeWhen, readableText, type Recipient} from '../../lib/automations';
 import {BUILT_IN_EMAILS, type BuiltInEmail, type BuiltInSwitch, EMAIL_GROUPS, secondEmail} from '../../lib/built-in-emails';
 import {NEWS_LIMITS, UNFINISHED_WORDING} from '../../lib/news';
 import {bookingApi} from '../booking-api';
@@ -110,8 +110,8 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
 
   const options = useMemo(() => {
     const list = loaded.map(a => ({value: String(a.id), label: a.title}));
-    if (scope !== null && !list.some(o => o.value === String(scope))) list.unshift({value: String(scope), label: `Appointment #${scope}`});
-    return canAll ? [{value: '', label: 'Every appointment'}, ...list] : list;
+    if (scope !== null && !list.some(o => o.value === String(scope))) list.unshift({value: String(scope), label: `Service #${scope}`});
+    return canAll ? [{value: '', label: 'Every service'}, ...list] : list;
   }, [loaded, scope, canAll]);
 
   /** For how many of the services shown here a built-in email with a switch is on. */
@@ -167,7 +167,7 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
         danger: true,
         onSelect: () =>
           void confirm({
-            title: `Delete “${rule.subject}”?`,
+            title: `Delete “${readableText(rule.subject)}”?`,
             body: 'It is removed for good, and the emails it had planned are not sent.',
             confirmLabel: 'Delete email',
             pendingLabel: 'Deleting…',
@@ -175,7 +175,7 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
           }).then(ok => ok && toast.success('Email deleted.')),
       },
     ];
-    return <Menu label={`Actions for ${rule.subject}`} items={readOnly ? [{label: 'View', icon: 'eye', onSelect: () => setDrawer(rule)}] : actions} />;
+    return <Menu label={`Actions for ${readableText(rule.subject)}`} items={readOnly ? [{label: 'View', icon: 'eye', onSelect: () => setDrawer(rule)}] : actions} />;
   };
 
   /** Its state, and what may be done about it. */
@@ -233,7 +233,7 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
           </span>
         ) : (
           <span className="cell-title">
-            {describeWhen(row.rule)} {row.rule.askRating && <Badge tone="info">Asks for a rating</Badge>} {scope !== null && row.rule.appointmentId === null && <Badge>Every appointment</Badge>}{' '}
+            {describeWhen(row.rule)} {row.rule.askRating && <Badge tone="info">Asks for a rating</Badge>} {scope !== null && row.rule.appointmentId === null && <Badge>Every service</Badge>}{' '}
             {twice(row.rule) && <Badge tone="warning">Second email</Badge>}
             {row.rule.conditions.length > 0 && <span className="automation-if">{describeConditions(row.rule.conditions, namesFrom(choicesFor(scope)))}</span>}
             {twice(row.rule) && <span className="automation-if">{`The built-in ${twice(row.rule)} goes to them at the same moment.`}</span>}
@@ -245,15 +245,15 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
       header: 'Email',
       cell: row =>
         row.kind === 'own' ? (
-          <>
-            <span className="muted">{TO[row.rule.recipient]}:</span> {row.rule.subject}
-          </>
+          <span className="booking-email">
+            <span className="muted">{TO[row.rule.recipient]}:</span> {readableText(row.rule.subject)}
+          </span>
         ) : row.kind === 'unfinished' ? (
-          <>
+          <span className="booking-email">
             <span className="muted">Client:</span> {`A link to go on, ${settings?.unfinishedHours ?? 24} hours later. Only to signed-in clients who ticked “${UNFINISHED_WORDING}”`}
-          </>
+          </span>
         ) : (
-          <>
+          <span className="booking-email">
             {row.email.guest && (
               <span className="booking-email-line">
                 <span className="muted">Client:</span> {row.email.guest}
@@ -264,7 +264,7 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
                 <span className="muted">Host:</span> {row.email.host}
               </span>
             )}
-          </>
+          </span>
         ),
     },
     {key: 'status', header: 'Status', width: 'shrink', cell: row => state(row).status},
@@ -299,40 +299,46 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
   }
   return (
     <div className="booking-emails">
-      <Card
-        actions={
-          readOnly ? (
-            <ReadOnlyBadge />
-          ) : (
-            <Button icon="plus" onClick={() => setDrawer('new')} disabled={full || waiting || (scope === null && !canAll)}>
-              New email
-            </Button>
-          )
-        }
-        title="Emails for">
-        <Select
+      <div className="emails-scope">
+        <Field
           id="f-automation-scope"
-          aria-label="Emails for"
-          value={scope === null ? '' : String(scope)}
-          onChange={event => onAppointment(event.target.value ? Number(event.target.value) : undefined)}
-          options={options}
-          disabled={appointments.isPending && !canAll}
-        />
-        {full && <p className="field-hint">{`At most ${cap} emails of your own here. Delete one to add another.`}</p>}
+          label="Emails for"
+          hint={
+            full
+              ? `At most ${cap} emails of your own here. Delete one to add another.`
+              : scope === null && loaded.length > 0
+                ? 'These go out for every service. Pick a service to see the emails only it sends, like its own reminder.'
+                : undefined
+          }>
+          <Select
+            id="f-automation-scope"
+            value={scope === null ? '' : String(scope)}
+            onChange={event => onAppointment(event.target.value ? Number(event.target.value) : undefined)}
+            options={options}
+            disabled={appointments.isPending && !canAll}
+          />
+        </Field>
         {appointments.hasNextPage && (
           <Button variant="link" pending={appointments.isFetchingNextPage} pendingLabel="Loading…" onClick={() => void appointments.fetchNextPage()}>
-            Load more appointments
+            Load more services
           </Button>
         )}
-      </Card>
+        {readOnly ? (
+          <ReadOnlyBadge />
+        ) : (
+          <Button icon="plus" onClick={() => setDrawer('new')} disabled={full || waiting || (scope === null && !canAll)}>
+            New email
+          </Button>
+        )}
+      </div>
       {waiting ? (
         appointments.isPending ? (
           <LoadingBlock rows={3} />
         ) : appointments.error ? (
-          <ErrorNote error={appointments.error} title="Your appointments could not load" />
+          <ErrorNote error={appointments.error} title="Your services could not load" />
         ) : (
-          <EmptyState icon="calendar" title="No appointments yet">
-            Make an appointment first: its emails are set up here.
+          <EmptyState icon="calendar" title="No services yet">
+            Make a service first: its emails are set up here.
           </EmptyState>
         )
       ) : list.error && !items ? (

@@ -56,7 +56,7 @@ export function RatingsCard({filter, filtered}: {filter: AnalyticsFilter; filter
             {data.low > 0 ? `, ${number.format(data.low)} of them low (${L.low} or less)` : ''}.
           </p>
           <div className="analytics-tables">
-            <DataTable caption="Ratings by appointment" columns={columns('Appointment', 'Deleted appointment')} rows={data.services} rowKey={r => r.id} />
+            <DataTable caption="Ratings by service" columns={columns('Service', 'Deleted service')} rows={data.services} rowKey={r => r.id} />
             <DataTable caption="Ratings by host" columns={columns('Host', 'Deleted user')} rows={data.hosts} rowKey={r => r.id} />
           </div>
         </div>
@@ -65,7 +65,7 @@ export function RatingsCard({filter, filtered}: {filter: AnalyticsFilter; filter
   );
 }
 
-/** Booking settings › Ratings. Off to begin with; each applies at once. */
+/** Settings › Booking rules › Ratings. Off to begin with; each applies at once. */
 export function RatingSettings({settings, loading, readOnly}: {settings: BookingSettings | undefined; loading: boolean; readOnly: boolean}) {
   const queryClient = useQueryClient();
   const toast = useToast();

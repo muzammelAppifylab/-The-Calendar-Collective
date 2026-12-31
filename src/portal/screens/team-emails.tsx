@@ -38,7 +38,7 @@ export function TeamEmails({readOnly}: {readOnly: boolean}) {
       </Card>
       {(abilities?.manageBookingSettings || abilities?.seeSetup) && (
         <p className="muted">
-          When a client replies to an email, it goes to the contact email in <Link to="/booking-settings">Booking settings</Link>.
+          When a client replies to an email, it goes to the contact email in <Link to="/settings">Settings</Link>.
         </p>
       )}
     </div>

@@ -19,7 +19,7 @@ const WHERE: Record<LocationKind, string> = {
 };
 
 /** Where, with the address or the number once there is one to show. */
-const whereOf = (b: MyBooking) => {
+export const whereOf = (b: MyBooking) => {
   const {kind, value} = b.location;
   if (kind === 'IN_PERSON' && value) return value;
   if (kind === 'PHONE_HOST' && value) return `Call ${value}`;
@@ -28,7 +28,7 @@ const whereOf = (b: MyBooking) => {
 };
 
 /** Online, confirmed and not over: there is something to join. */
-const joinable = (b: MyBooking) => b.status === 'CONFIRMED' && (b.platformMeeting || (b.location.kind === 'LINK' && Boolean(b.location.value))) && new Date(b.endsAt).getTime() > Date.now();
+export const joinable = (b: MyBooking) => b.status === 'CONFIRMED' && (b.platformMeeting || (b.location.kind === 'LINK' && Boolean(b.location.value))) && new Date(b.endsAt).getTime() > Date.now();
 
 /** Still open for changes: a confirmed one until the service's cutoff (the server says), an unpaid one until its start. */
 const cancellable = (b: MyBooking) => b.canCancel || (b.status === 'PENDING_PAYMENT' && new Date(b.startsAt).getTime() > Date.now());
@@ -36,7 +36,7 @@ const cancellable = (b: MyBooking) => b.canCancel || (b.status === 'PENDING_PAYM
 const closed = (b: MyBooking) => b.status === 'CONFIRMED' && !b.canCancel && !b.canMove && new Date(b.startsAt).getTime() > Date.now();
 
 /** Prepaid visits they still have; nothing at all without any. */
-function MyPackages() {
+export function MyPackages() {
   const {data} = useQuery(myPackagesQuery);
   const open = data?.items.filter(p => p.state === 'open') ?? [];
   if (!open.length) return null;
@@ -154,7 +154,7 @@ export function MyBookings() {
                   <span className="list-row-title">{b.appointment.title}</span>
                   <span className="list-row-sub num">{`${formatDay(b.startsAt)}, ${formatTimeRange(b.startsAt, b.endsAt)}${b.host ? ` · With ${b.host}` : ''} · ${whereOf(b)}`}</span>
                 </span>
-                <BookingStatusBadge status={b.status} />
+                <BookingStatusBadge status={b.status} endsAt={b.endsAt} />
                 {closed(b) && <span className="muted">{b.canChange || !(b.allowCancel || b.allowMove) ? 'Contact the host to change it' : 'Too late to change online'}</span>}
                 {joinable(b) && (
                   <Button size="sm" icon="video" onClick={() => join.mutate(b.id)} pending={join.isPending && join.variables === b.id} pendingLabel="Opening…" aria-label={`Join ${b.appointment.title}`}>

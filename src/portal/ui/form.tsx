@@ -303,8 +303,8 @@ export function Checkbox({
  * It opens by itself while something in it is wrong (`invalid`), and stays open after. A native `<details>`, so it opens
  * in a read-only form too. Stack several in a `.form-groups`.
  */
-export function FormGroup({title, summary, invalid = false, startOpen = false, children}: {title: ReactNode; summary: ReactNode; invalid?: boolean; startOpen?: boolean; children: ReactNode}) {
-  const [open, setOpen] = useState(startOpen);
+export function FormGroup({title, summary, invalid = false, children}: {title: ReactNode; summary: ReactNode; invalid?: boolean; children: ReactNode}) {
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     if (invalid) setOpen(true);
   }, [invalid]);

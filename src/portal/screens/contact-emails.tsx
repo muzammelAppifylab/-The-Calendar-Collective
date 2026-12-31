@@ -70,7 +70,7 @@ function PickPeople({picked, onChange}: {picked: Picked[]; onChange: (picked: Pi
     <div className="form-stack">
       <div className="news-search">
         <SearchInput
-          label="Search clients by the start of a name, company or email"
+          label="Search clients by name, company or email"
           placeholder="Name, company or email"
           value={typed}
           autoComplete="off"

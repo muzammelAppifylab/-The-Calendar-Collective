@@ -172,7 +172,7 @@ export const contactEmailRoutes = new Hono()
     const {subject, body} = c.req.valid('json');
     const me = c.var.viewer;
     const [mine] = await withOwnerAddress(c.var.db, [{email: me.email ?? ''}]);
-    if (!mine?.email) return c.json(problem('no_address', 'Add the owner’s email in Booking settings first: your account has none here.'), 409);
+    if (!mine?.email) return c.json(problem('no_address', 'Add the owner’s email in Settings first: your account has none here.'), 409);
     try {
       const sent = await sendEmail(baseUrl(), {
         ...newsContent(subject, body, 'contact-news-test'),

@@ -1,20 +1,19 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useLocation} from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 
 import {rules} from '../../lib/rules';
 import {type PaymentChoice, type ProviderPriceItem, type ProviderStatus, WEBHOOK_EVENTS_OF} from '../../lib/provider-payments';
-import {parseAmount, toDecimal} from '../../platform/payment-providers/money';
+import {parseAmount} from '../../platform/payment-providers/money';
+import {AddPrice} from '../add-price';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
-import {copyText} from '../booking-shared';
+import {copyText, formatMoney} from '../booking-shared';
 import {paymentsQuery, pricesQuery} from '../queries';
-import {when} from '../shared';
-import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, FormGroup, LoadingBlock, RadioCards, useConfirm, useForm, useToast} from '../ui';
+import {useMe, when} from '../shared';
+import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, RadioCards, useConfirm, useForm, useToast} from '../ui';
 
 /**
- * Settings › How you get paid (`site:payments:manage` to change, `site:payments:view` to look: the read-only demo
- * admin): one closed line. The built-in payments are the default and are managed where the site is managed, so there
+ * Settings › Payments (`site:payments:manage` to change, `site:payments:view` to look: the read-only demo admin). The built-in payments are the default and are managed where the site is managed, so there
  * is nothing about them here. An app that sells must also let the owner pick their own Ezypay, Stripe or PayPal in
  * its admin (STORE-LISTING.md "Payments: the owner picks the provider"): only then the keys to add, the webhook
  * address and that provider's prices show. Key VALUES never reach this screen: only which names are set.
@@ -23,10 +22,12 @@ import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNo
 const PLATFORM = 'Built-in payments';
 
 /** Everything about them is where the site is managed: this only says so, and whether they can take a payment yet. */
-function platformLine(catalogue: {ready: boolean; mode: 'test' | 'live' | null} | undefined): string {
-  const what = 'Nothing to set up here. Prices, payments and refunds are in the dashboard where you manage this site, under Payments.';
+function platformLine(catalogue: {ready: boolean; mode: 'test' | 'live' | null} | undefined, owner: boolean): string {
+  const what = owner
+    ? 'Nothing to set up here. Prices, payments and refunds are in the dashboard where you manage this site, under Payments.'
+    : 'The site owner looks after prices, payments and refunds, in the dashboard where they manage this site.';
   if (!catalogue) return what;
-  if (!catalogue.ready) return `${what} Connect a payment company there first.`;
+  if (!catalogue.ready) return owner ? `${what} Connect a payment company there first.` : `${what} No payment company is connected yet.`;
   return catalogue.mode === 'live' ? `${what} Ready.` : `${what} Test cards work now.`;
 }
 
@@ -139,7 +140,7 @@ function PriceDrawer({open, providerName, onClose}: {open: boolean; providerName
       <Field id="f-name" label="Name" hint="What the buyer sees, like “30-minute consultation”." error={form.error('name')}>
         <input {...form.field('name')} maxLength={120} />
       </Field>
-      <Field id="f-key" label="Key" hint="Appointments charge this price by its key. Lower-case letters, digits and dashes." error={form.error('key')}>
+      <Field id="f-key" label="Key" hint="Services charge this price by its key. Lower-case letters, digits and dashes." error={form.error('key')}>
         <input {...form.field('key')} maxLength={63} autoComplete="off" />
       </Field>
       <Field id="f-amount" label="Amount" hint="Like 50 or 49.50." error={form.error('amount')}>
@@ -162,8 +163,7 @@ export function PayChoice() {
   // Not saved yet; null: what is saved.
   const [picking, setPicking] = useState<PaymentChoice | null>(null);
   const [drawer, setDrawer] = useState(false);
-  // "Add a price" and the setup steps link here, also from this very screen (hence the `key` below).
-  const linked = useLocation({select: location => location.hash === 'get-paid'});
+  const owner = Boolean(useMe().data?.viewer.platformOwner);
 
   const save = useMutation({
     mutationFn: (provider: PaymentChoice) => bookingApi.pickProvider(provider),
@@ -190,7 +190,7 @@ export function PayChoice() {
   const columns: Column<ProviderPriceItem>[] = [
     {key: 'name', header: 'Name', cell: p => p.name},
     {key: 'key', header: 'Key', cell: p => <code>{p.key}</code>},
-    {key: 'amount', header: 'Amount', width: 'shrink', cell: p => `${toDecimal(p.amountMinor, p.currency)} ${p.currency}`},
+    {key: 'amount', header: 'Amount', width: 'shrink', cell: p => formatMoney(p.amountMinor, p.currency)},
     {key: 'mode', header: 'Mode', width: 'shrink', hideOnMobile: true, cell: p => <Badge tone={p.mode === 'live' ? 'success' : 'info'}>{p.mode === 'live' ? 'Live' : 'Test'}</Badge>},
     {key: 'created', header: 'Added', width: 'shrink', hideOnMobile: true, cell: p => when(p.createdAt)},
     {
@@ -205,7 +205,7 @@ export function PayChoice() {
             onClick={() =>
               void confirm({
                 title: `Stop selling “${p.name}”?`,
-                body: 'Appointments that charge its key can’t take new paid bookings until a new price has the same key. Paid bookings stay paid.',
+                body: 'Services that charge its key can’t take new paid bookings until a new price has the same key. Paid bookings stay paid.',
                 confirmLabel: 'Archive price',
                 pendingLabel: 'Archiving…',
                 action: () => archive.mutateAsync(p.id),
@@ -218,8 +218,8 @@ export function PayChoice() {
   ];
 
   return (
-    <div id="get-paid">
-      <FormGroup key={String(linked)} title="How you get paid" summary={!data ? 'Built-in payments, or your own account.' : picked ? `With your own ${picked.name} account.` : 'Built-in payments. You manage them in the dashboard where you manage this site.'} startOpen={linked}>
+    <>
+      <Card title="How you get paid" description={!data ? 'Built-in payments, or your own account.' : picked ? `With your own ${picked.name} account.` : 'With the built-in payments.'}>
         {!data ? (
           error ? (
             <ErrorNote error={error} />
@@ -235,7 +235,7 @@ export function PayChoice() {
               onChange={setPicking}
               columns={2}
               options={[
-                {value: 'platform' as PaymentChoice, title: PLATFORM, description: platformLine(data.provider === 'platform' ? prices.data : undefined), disabled: !canManage},
+                {value: 'platform' as PaymentChoice, title: PLATFORM, description: platformLine(data.provider === 'platform' ? prices.data : undefined, owner), disabled: !canManage},
                 // Any can be looked at; Save waits until its keys are all set.
                 ...data.providers.map(p => ({value: p.provider as PaymentChoice, title: p.name, description: statusLine(p), disabled: !canManage})),
               ]}
@@ -248,6 +248,12 @@ export function PayChoice() {
                   Save
                 </Button>
               </div>
+            )}
+
+            {!owner && data.provider === 'platform' && choice === 'platform' && (
+              <p className="field-hint">
+                <AddPrice />
+              </p>
             )}
 
             {selected && <ProviderSetup provider={selected} />}
@@ -280,8 +286,8 @@ export function PayChoice() {
             )}
           </div>
         )}
-      </FormGroup>
+      </Card>
       {picked && <PriceDrawer open={drawer} providerName={picked.name} onClose={() => setDrawer(false)} />}
-    </div>
+    </>
   );
 }

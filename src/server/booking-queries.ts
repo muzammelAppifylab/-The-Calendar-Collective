@@ -54,6 +54,8 @@ export type AdminFilter = {
   search: string;
 };
 
+const DAY_MS = 86_400_000;
+
 /** Checks the staff list's filter (query strings). Pure. */
 export function parseAdminFilter(value: Record<string, unknown>): AdminFilter | {fields: Fields} {
   const when = (typeof value.when === 'string' && value.when ? value.when : 'upcoming') as BookingFilter;
@@ -140,7 +142,7 @@ export const adminSelect = {
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
   locationKind: true,
   locationValue: true,
-  appointment: {select: {id: true, slug: true, title: true, capacity: true, ...appointmentLocationSelect}},
+  appointment: {select: {id: true, slug: true, title: true, tag: true, capacity: true, ...appointmentLocationSelect}},
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
@@ -208,6 +210,30 @@ export async function staffScopeSql(c: Context, codename: string): Promise<Prism
 }
 
 /**
+ * The list's time window on a booking. One that is going on now is still upcoming, and is past only once it is over (the
+ * client's own list says the same). Both keep a bound on `starts_at`, the column its index and the page's cursor walk:
+ * no booking lasts a day (`durationMin.max`).
+ */
+export function windowWhere(when: BookingFilter, now: Date, window: {start?: Date; end?: Date}): Prisma.BookingWhereInput {
+  if (when === 'upcoming') return {startsAt: {gte: new Date(now.getTime() - DAY_MS)}, endsAt: {gt: now}};
+  if (when === 'past') return {startsAt: {lt: now}, endsAt: {lte: now}};
+  if (!window.start && !window.end) return {};
+  return {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}};
+}
+
+/** Part of a first or last name; of several words, the first ones of the first name and the rest of the last one too. */
+export function nameSearch(search: string): Prisma.BookingWhereInput[] {
+  // `\`, `%` and `_` match themselves.
+  const like = (text: string) => ({contains: text.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const});
+  const words = search.split(/\s+/).filter(Boolean).slice(0, 6);
+  return [
+    {firstName: like(search)},
+    {lastName: like(search)},
+    ...words.slice(1).map((_, i) => ({AND: [{firstName: like(words.slice(0, i + 1).join(' '))}, {lastName: like(words.slice(i + 1).join(' '))}]})),
+  ];
+}
+
+/**
  * The staff list's `where` for a filter (without the page's cursor) and its order: the window in the admin's
  * zone, status, type, appointment, the search (names; an address only with `fullEmails`, which costs one
  * bounded lookup of matching accounts) and the scope (`all`, else the bookings `me` hosts). The list and its
@@ -223,10 +249,7 @@ export async function adminBookingsWhere(
   let searchWhere: Prisma.BookingWhereInput | undefined;
   if (q.search) {
     // Names: any part of them, on the `bookings_{first,last}_name_trgm_idx` GIN indexes (performance.md "Search").
-    const or: Prisma.BookingWhereInput[] = [
-      {firstName: {contains: q.search, mode: 'insensitive'}},
-      {lastName: {contains: q.search, mode: 'insensitive'}},
-    ];
+    const or: Prisma.BookingWhereInput[] = nameSearch(q.search);
     if (o.fullEmails && q.search.includes('@')) {
       const needle = q.search.toLowerCase();
       // A guest's address: any part of it (the `bookings_email_trgm_idx` GIN index). An account's: up to 50
@@ -240,7 +263,7 @@ export async function adminBookingsWhere(
   const goneHosts = q.needs === 'host' ? await hostsWhoLeft(db, o.now) : [];
   const where: Prisma.BookingWhereInput = {
     AND: [
-      window.start || window.end ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
+      windowWhere(q.when, o.now, window),
       q.status ? {status: q.status} : {},
       q.appointmentId ? {appointmentId: q.appointmentId} : {},
       q.hostId ? {hosts: {some: {hostId: q.hostId}}} : {},

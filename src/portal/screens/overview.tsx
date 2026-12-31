@@ -6,6 +6,7 @@ import {REFUND_HOW} from '../../lib/sales';
 import {backendOnly} from '../../platform/backend-only';
 import {describe} from '../activity-words';
 import {ConnectCard} from '../connect-now';
+import {ClientHome} from './client-home';
 import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
 import {
   attentionQuery,
@@ -18,19 +19,25 @@ import {
   siteQuery,
   twoFactorQuery,
 } from '../queries';
-import {OverviewTabs} from '../overview-tabs';
+import {isStaff} from '../settings-nav';
 import {type SetupStep, useBookingSetup} from '../setup-steps';
 import {ago, pageCount, useMe, when} from '../shared';
-import {buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
+import {buttonClass, Card, EmptyState, ErrorNote, Icon, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
 
 /**
- * `/` of the dashboard: a greeting, what needs attention, stat tiles, then
- * Upcoming bookings beside the setup checklist, then recent activity. Every
+ * `/` of the dashboard for staff: a greeting, what needs attention, stat tiles, then
+ * Upcoming bookings beside what is left to set up, then recent activity. Every
  * number is cheap (a first page, never a count): docs/agent/performance.md.
  *
  * Make it YOURS: swap the tiles for the numbers your app is about (bookings
  * today, open orders), each from a first page or a counter kept on write.
  */
+
+/** The first screen: a client's next booking, or the day of somebody who works here. */
+export function Overview() {
+  const me = useMe();
+  return me.data && !isStaff(me.data.abilities) ? <ClientHome name={firstNameOf(me.data.viewer)} /> : <StaffOverview />;
+}
 
 /**
  * The name the owner's account gets when "View as admin" first makes it (`src/platform/auth/owner.ts`).
@@ -45,7 +52,7 @@ function firstNameOf(viewer: {name?: string | null; platformOwner?: boolean} | u
   return name.split(/\s+/)[0] ?? null;
 }
 
-export function Overview() {
+function StaffOverview() {
   const me = useMe();
   const viewer = me.data?.viewer;
   const abilities = me.data?.abilities;
@@ -99,33 +106,21 @@ export function Overview() {
       to: '/users',
       icon: 'user-plus',
     });
-  // Quick start (Zapier's "Start from scratch"): small link cards, only screens this person can open.
-  const shortcuts: {label: string; detail: string; to: string; icon: IconName; show: boolean}[] = [
-    {
-      label: 'Appointments',
-      detail: 'What people can book, and for how long.',
-      to: '/appointments',
-      icon: 'calendar',
-      show: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup),
-    },
-    {label: 'Bookings', detail: 'Who booked what, and when.', to: '/bookings', icon: 'calendar-check', show: seesBookings},
-    {label: 'Booking settings', detail: 'How your booking pages behave.', to: '/booking-settings', icon: 'settings', show: Boolean(abilities?.manageBookingSettings || seesSetup)},
-    {label: 'Users', detail: 'Accounts and their roles.', to: '/users', icon: 'users', show: Boolean(abilities?.manageUsers)},
-    {label: 'Your account', detail: 'Name, email, password and devices.', to: '/account', icon: 'user', show: true},
-  ];
-  const quick = shortcuts.filter(item => item.show).slice(0, 4);
+  // What can't be read here (`undefined`) is neither done nor to do: it isn't counted.
+  const known = steps.filter(step => step.done !== undefined).length;
   const done = steps.filter(step => step.done).length;
-  const setupLeft = steps.some(step => step.done === false);
+  /** Only what is still to do is listed: a done step has nothing left to say. */
+  const left = steps.filter(step => step.done === false);
+  const setupLeft = left.length > 0;
   /** Clients can't book yet: that comes before anything else on this page. */
   const firstThings = booking.some(step => step.done === false);
-  const known = steps.every(step => step.done !== undefined || !step.waiting);
 
   // Recent activity (or, without the audit log, a way to the account). It sits beside the
   // checklist when this person sees no bookings, else full width under Upcoming.
   const activityCard = abilities?.readAudit ? (
     <Card
       title="Recent activity"
-      description="Sign-ups, sign-ins and changes, newest first."
+      description="The latest changes, newest first."
       flush
       className="activity-card"
       actions={
@@ -176,43 +171,36 @@ export function Overview() {
         </EmptyState>
       )}
     </Card>
-  ) : (
-    <Card title="Your account" description="Your name, email, password and devices." className="account-card">
-      <Link className={buttonClass({variant: 'secondary'})} to="/account">
-        Open your account
-        <Icon name="arrow-right" size={16} />
-      </Link>
-    </Card>
-  );
+  ) : null;
 
   // First on the page until clients can book; then beside the bookings, and gone once every step is done.
   const checklist = (
     <Card
       title="Get started"
-      description={`${done} of ${steps.length} done`}
+      description={`${done} of ${known} done`}
       flush
       className="checklist-card">
       <div className="card-body checklist-progress">
-        <ProgressBar value={done} max={steps.length} label="Setup progress" />
+        <ProgressBar value={done} max={known} label="Setup progress" />
       </div>
       <ul className="list">
-        {steps.map(step => {
+        {left.map(step => {
           const body = (
             <>
-              <span className="checklist-mark" data-done={step.done ? '' : undefined}>
-                <Icon name="check" size={14} />
+              <span className="list-row-icon" aria-hidden="true">
+                <Icon name={step.icon} size={16} />
               </span>
               <span className="list-row-text">
                 <span className="list-row-title">{step.label}</span>
                 <span className="list-row-sub">{step.detail}</span>
               </span>
-              {step.to && !step.done && <Icon name="chevron-right" size={16} className="muted" />}
+              {step.to && <Icon name="chevron-right" size={16} className="muted" />}
             </>
           );
           return (
-            <li key={step.label} className="list-row checklist-row" data-done={step.done ? '' : undefined}>
-              {step.to && !step.done ? (
-                <Link className="checklist-link" to={step.to} hash={step.hash}>
+            <li key={step.label} className="list-row checklist-row">
+              {step.to ? (
+                <Link className="checklist-link" to={step.to} search={step.tab ? {tab: step.tab} : step.mine ? {mine: 1} : {}}>
                   {body}
                 </Link>
               ) : (
@@ -224,6 +212,9 @@ export function Overview() {
       </ul>
     </Card>
   );
+
+  /** Nothing to put side by side: no bookings to see, no log to read, every step done. */
+  const hasPanels = seesBookings || activityCard !== null || (setupLeft && !firstThings);
 
   return (
     <div className="app-page app-page-medium screen-overview">
@@ -238,124 +229,100 @@ export function Overview() {
                 View the website
               </a>
             )}
-            {(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup) && (
-              <Link className={buttonClass()} to="/appointments">
-                <Icon name="calendar" size={18} />
-                Appointments
+            {(abilities?.manageBookings || abilities?.manageOwnBookings) && (
+              <Link className={buttonClass()} to="/bookings" search={{new: 1}}>
+                <Icon name="plus" size={18} />
+                New booking
               </Link>
             )}
           </>
         }
       />
 
-      <OverviewTabs value="today">
-        <div className="overview-panel">
-          {me.error && <ErrorNote error={me.error} />}
-          {emailProblem.data?.problem && (
-            <Notice tone="warning" title="Booking emails can't be sent">
-              {emailProblem.data.problem.message}
-            </Notice>
-          )}
-          {requests > 0 && (
-            <Notice
-              tone="info"
-              title={requests >= 100 ? '100 or more requests wait for your answer' : requests === 1 ? '1 request waits for your answer' : `${requests} requests wait for your answer`}
-              action={
-                <Link className={buttonClass({size: 'sm'})} to="/bookings" search={{needs: 'answer'}}>
-                  Answer {requests === 1 ? 'it' : 'them'}
-                </Link>
-              }>
-              They aren’t booked until you approve them.
-            </Notice>
-          )}
-          {hostless > 0 && (
-            <Notice
-              tone="warning"
-              title={`${hostless >= 100 ? '100 or more upcoming bookings have' : hostless === 1 ? '1 upcoming booking has' : `${hostless} upcoming bookings have`} no host`}
-              action={
-                <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'host'}}>
-                  See them
-                </Link>
-              }>
-              Their host’s account is suspended or gone. Hand each one to somebody else, or cancel it.
-            </Notice>
-          )}
-          {refunds > 0 && (
-            <Notice
-              tone="warning"
-              title={`${refunds >= 100 ? '100 or more refunds are' : refunds === 1 ? '1 refund is' : `${refunds} refunds are`} owed`}
-              action={
-                <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'refund'}}>
-                  See {refunds === 1 ? 'it' : 'them'}
-                </Link>
-              }>
-              A paid booking was cancelled. {REFUND_HOW} Then mark it as refunded.
-            </Notice>
-          )}
-          {health.data && !health.data.siteKey && (
-            <Notice tone="info" title="Emails are not sent here">
-              This copy has no Site Key, so sign-in codes and password resets are not emailed. The live site has one.
-            </Notice>
-          )}
+      <div className="overview-panel">
+        {me.error && <ErrorNote error={me.error} />}
+        {emailProblem.data?.problem && (
+          <Notice tone="warning" title="Booking emails can't be sent">
+            {emailProblem.data.problem.message}
+          </Notice>
+        )}
+        {requests > 0 && (
+          <Notice
+            tone="info"
+            title={requests >= 100 ? '100 or more requests wait for your answer' : requests === 1 ? '1 request waits for your answer' : `${requests} requests wait for your answer`}
+            action={
+              <Link className={buttonClass({size: 'sm'})} to="/bookings" search={{needs: 'answer'}}>
+                Answer {requests === 1 ? 'it' : 'them'}
+              </Link>
+            }>
+            They aren’t booked until you approve them.
+          </Notice>
+        )}
+        {hostless > 0 && (
+          <Notice
+            tone="warning"
+            title={`${hostless >= 100 ? '100 or more upcoming bookings have' : hostless === 1 ? '1 upcoming booking has' : `${hostless} upcoming bookings have`} no host`}
+            action={
+              <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'host'}}>
+                See them
+              </Link>
+            }>
+            Their host’s account is suspended or gone. Hand each one to somebody else, or cancel it.
+          </Notice>
+        )}
+        {refunds > 0 && (
+          <Notice
+            tone="warning"
+            title={`${refunds >= 100 ? '100 or more refunds are' : refunds === 1 ? '1 refund is' : `${refunds} refunds are`} owed`}
+            action={
+              <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'refund'}}>
+                See {refunds === 1 ? 'it' : 'them'}
+              </Link>
+            }>
+            A paid booking was cancelled. {REFUND_HOW} Then mark it as refunded.
+          </Notice>
+        )}
+        {health.data && !health.data.siteKey && (
+          <Notice tone="info" title="Emails are not sent here">
+            This copy has no Site Key, so sign-in codes and password resets are not emailed. The live site has one.
+          </Notice>
+        )}
 
-          <ConnectCard />
+        <ConnectCard />
 
-          {firstThings && checklist}
+        {firstThings && checklist}
 
-          {me.data && known && !firstThings && (
-            <section className="overview-section" aria-labelledby="overview-quick-title">
-              <h3 id="overview-quick-title" className="overview-section-title">
-                Start here
-              </h3>
-              <ul className="quick-grid">
-                {quick.map(item => (
-                  <li key={item.to}>
-                    <Link className="quick-card" to={item.to}>
-                      <span className="quick-card-icon" aria-hidden="true">
-                        <Icon name={item.icon} size={18} />
-                      </span>
-                      <span className="quick-card-text">
-                        <span className="quick-card-title">{item.label}</span>
-                        <span className="quick-card-sub">{item.detail}</span>
-                      </span>
-                      <Icon name="arrow-right" size={16} className="quick-card-go" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          <div className="stat-grid">
-            {seesBookings && (
-              <>
-                <Stat
-                  label="Today's bookings"
-                  icon="calendar-check"
-                  value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
-                  hint={today.error ? 'Could not load' : 'Requests and unpaid ones too'}
-                  to="/bookings"
-                />
-                <Stat
-                  label="Upcoming"
-                  icon="calendar"
-                  value={upcoming.error ? '—' : pageCount(active(upcoming.data?.items), Boolean(upcoming.data?.nextCursor))}
-                  hint={upcoming.error ? 'Could not load' : 'From now on'}
-                  to="/bookings"
-                />
-              </>
-            )}
-            {abilities?.manageUsers && (
+        <div className="stat-grid">
+          {seesBookings && (
+            <>
               <Stat
-                label="Users"
-                icon="users"
-                value={pageCount(users.data?.users, Boolean(users.data?.nextBefore))}
-                hint="Accounts on this site"
-                to="/users"
+                label="Today's bookings"
+                icon="calendar-check"
+                value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
+                hint={today.error ? 'Could not load' : 'Requests and unpaid ones too'}
+                to="/bookings"
               />
-            )}
-          </div>
+              <Stat
+                label="Upcoming"
+                icon="calendar"
+                value={upcoming.error ? '—' : pageCount(active(upcoming.data?.items), Boolean(upcoming.data?.nextCursor))}
+                hint={upcoming.error ? 'Could not load' : 'From now on'}
+                to="/bookings"
+              />
+            </>
+          )}
+          {abilities?.manageUsers && (
+            <Stat
+              label="People"
+              icon="users"
+              value={pageCount(users.data?.users, Boolean(users.data?.nextBefore))}
+              hint="Accounts on this site"
+              to="/users"
+            />
+          )}
+        </div>
 
+        {hasPanels && (
           <div className="grid-main-side overview-main">
             {seesBookings ? (
               <Card
@@ -402,7 +369,7 @@ export function Overview() {
                             </p>
                           </div>
                           <span className="list-row-end">
-                            <BookingStatusBadge status={b.status} />
+                            <BookingStatusBadge status={b.status} endsAt={b.endsAt} />
                           </span>
                         </li>
                       );
@@ -420,10 +387,10 @@ export function Overview() {
 
             {setupLeft && !firstThings ? checklist : seesBookings && activityCard}
           </div>
+        )}
 
-          {seesBookings && setupLeft && !firstThings && activityCard}
-        </div>
-      </OverviewTabs>
+        {seesBookings && setupLeft && !firstThings && activityCard}
+      </div>
     </div>
   );
 }

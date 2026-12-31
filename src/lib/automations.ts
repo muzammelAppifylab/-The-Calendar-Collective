@@ -115,6 +115,13 @@ export const VARIABLES = [
 export type VariableName = (typeof VARIABLES)[number]['name'];
 const VARIABLE_NAMES: ReadonlySet<string> = new Set(VARIABLES.map(v => v.name));
 
+/** A subject as staff read it in a list: `Reminder: {{event}}` → `Reminder: [Service]`. */
+export const readableText = (text: string): string =>
+  text.replace(/\{\{\s*(\w+)\s*\}\}/g, (tag, name: string) => {
+    const label = VARIABLES.find(v => v.name === name)?.label ?? (name.startsWith('answer_') ? 'An answer' : null);
+    return label ? `[${label}]` : tag;
+  });
+
 /** A booking's answer to one question of the service: `{{answer_12}}`. */
 export const answerTag = (questionId: number) => `answer_${questionId}`;
 const ANSWER_TAG = /^answer_([1-9]\d{0,9})$/;

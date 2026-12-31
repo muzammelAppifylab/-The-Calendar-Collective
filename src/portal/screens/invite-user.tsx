@@ -4,15 +4,19 @@ import {useState} from 'react';
 import {rules} from '../../lib/rules';
 import {api, ApiError, read} from '../api';
 import {rolesQuery} from '../queries';
-import {Button, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useForm} from '../ui';
+import {Button, buttonClass, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useForm} from '../ui';
 
 const RULES = {
   email: [rules.required('Enter an email address.'), rules.maxLength(254)],
   role: [rules.required('Choose a role for them.')],
 };
 
+/** An email with the invitation, in the staff member's own mail app: nothing is sent from here. */
+export const inviteEmail = (to: string, role: string, url: string) =>
+  `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent('Your invitation')}&body=${encodeURIComponent(`Open this link to join as ${role}. It works once, for 7 days:\n\n${url}`)}`;
+
 /**
- * Users › "Invite user": email + the role they get. The server answers with a one-time link (shown
+ * People › "Invite someone": email + the role they get. The server answers with a one-time link (shown
  * once) to send them; they sign up or sign in with that address, open it and accept. The server
  * refuses roles you could not hand out yourself, and `owner` is never offered.
  */
@@ -26,7 +30,7 @@ export function InviteUser({onClose}: {onClose: () => void}) {
 
   const create = useMutation({
     mutationFn: (values: {email: string; role: string}) =>
-      read<{invite: {email: string}; path: string}>(
+      read<{path: string}>(
         api['role-access'][':slug'].invites.$post({
           param: {slug: values.role},
           json: {email: values.email.trim()},
@@ -35,7 +39,8 @@ export function InviteUser({onClose}: {onClose: () => void}) {
     onSuccess: async (data, values) => {
       setLink({
         url: `${window.location.origin}${data.path}`,
-        to: data.invite.email,
+        // As typed: the answer's address is masked for most roles, and this one is written to.
+        to: values.email.trim(),
         role: choices.find(role => role.slug === values.role)?.name ?? values.role,
       });
       setCopied(false);
@@ -61,8 +66,10 @@ export function InviteUser({onClose}: {onClose: () => void}) {
       open
       onClose={onClose}
       dismissible={!create.isPending}
-      title="Invite a user"
-      description="Choose their role and send them the link. You can give more roles later."
+      // Once the link is made the form is empty again, and there is nothing left to save.
+      unsaved={form.values.email.trim() !== ''}
+      title="Invite someone"
+      description="You get a link to send them yourself: no email goes out from here."
       onSubmit={form.submit(values => create.mutate(values))}
       footer={
         <>
@@ -75,7 +82,7 @@ export function InviteUser({onClose}: {onClose: () => void}) {
         </>
       }>
       <div className="form-stack">
-        <Field id="f-email" label="Email address" error={form.error('email')} hint="They must sign up or sign in with this address to accept.">
+        <Field id="f-email" label="Email address" error={form.error('email')} hint="We don’t email them. The link only works for somebody who signs in with this address.">
           <input {...form.field('email')} type="email" autoComplete="off" maxLength={254} placeholder="maya@example.com" />
         </Field>
         {roles.error && <ErrorNote error={roles.error} />}
@@ -95,12 +102,17 @@ export function InviteUser({onClose}: {onClose: () => void}) {
         {create.error && !fieldFailed && <ErrorNote error={create.error} />}
         {link && (
           <Notice tone="success" title={`Invitation for ${link.to} · ${link.role}`}>
-            <p>Send them this link. It works once, for 7 days, and is not shown again.</p>
+            <p>Now send them this link. It works once, for 7 days, and is not shown again.</p>
             <div className="role-people-link">
               <input readOnly value={link.url} aria-label="Invitation link" onFocus={e => e.currentTarget.select()} />
               <Button variant="secondary" icon={copied ? 'check-circle' : 'copy'} onClick={() => void copy()}>
                 {copied ? 'Copied' : 'Copy link'}
               </Button>
+              <a
+                className={buttonClass({variant: 'secondary'})}
+                href={inviteEmail(link.to, link.role, link.url)}>
+                Open in your email
+              </a>
             </div>
           </Notice>
         )}

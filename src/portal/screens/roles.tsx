@@ -49,6 +49,9 @@ const ROLE_RULES = {
 
 const OWNER = 'owner';
 
+/** Permissions the template came with that nothing here asks for (no job board): never shown, and left as they are on a role. */
+const RETIRED = new Set(['site:job:manage']);
+
 /**
  * `/roles` (site:role:read): what each role allows. Editing needs
  * site:role:update, and you can only grant permissions you hold yourself.
@@ -70,7 +73,6 @@ export function Roles() {
     mutationFn: (slug: string) => read(api.admin.roles[':slug'].$delete({param: {slug}})),
     onSuccess: () => queryClient.invalidateQueries({queryKey: ['roles']}),
   });
-  const titles = new Map(catalogue.data?.permissions.map(p => [p.codename, p.title]));
 
   const askDelete = async (role: RoleRow) => {
     const done = await confirm({
@@ -87,7 +89,7 @@ export function Roles() {
     <div className="app-page app-page-medium screen-roles">
       <PageHeader
         title="Roles"
-        description="A role is a set of permissions. Give roles to people on the Users screen."
+        description="What each group of people may do here. Give someone a role with “Invite & assign”, or on their page in People."
         actions={
           canEdit && (
             <Button icon="plus" onClick={() => setEditing('new')}>
@@ -143,7 +145,6 @@ export function Roles() {
                     )}
                   </span>
                 }
-                description={<code>{role.slug}</code>}
                 footer={
                   role.members && (
                     <div className="roles-footer">
@@ -197,15 +198,9 @@ export function Roles() {
                       Everything, always. The owner role cannot be changed.
                     </p>
                   ) : role.permissions.length ? (
-                    <span className="badges roles-permissions">
-                      {role.permissions.map(codename => (
-                        <span key={codename} title={codename}>
-                          <Badge>{titles.get(codename) ?? codename}</Badge>
-                        </span>
-                      ))}
-                    </span>
+                    <RoleAllows codenames={role.permissions} catalogue={catalogue.data?.permissions ?? []} />
                   ) : (
-                    <p className="muted">Signed in, nothing more.</p>
+                    <p className="muted">Books and sees their own bookings, nothing more.</p>
                   )}
                 </div>
               </Card>
@@ -243,6 +238,41 @@ export function Roles() {
         />
       )}
     </div>
+  );
+}
+
+/** What a role allows, folded: how many things, then their names by area. */
+function RoleAllows({codenames: held, catalogue}: {codenames: string[]; catalogue: PermissionRow[]}) {
+  const codenames = held.filter(c => !RETIRED.has(c));
+  const known = catalogue.filter(p => codenames.includes(p.codename));
+  const areas = [...new Set(known.map(p => p.group))];
+  const unknown = codenames.filter(c => !known.some(p => p.codename === c));
+  return (
+    <details className="roles-allows">
+      <summary>
+        {`${codenames.length} ${codenames.length === 1 ? 'permission' : 'permissions'}`}
+        <Icon name="chevron-down" size={16} />
+      </summary>
+      <dl>
+        {areas.map(area => (
+          <div key={area}>
+            <dt>{area}</dt>
+            <dd>
+              {known
+                .filter(p => p.group === area)
+                .map(p => p.title)
+                .join(', ')}
+            </dd>
+          </div>
+        ))}
+        {unknown.length > 0 && (
+          <div>
+            <dt>Other</dt>
+            <dd>{unknown.join(', ')}</dd>
+          </div>
+        )}
+      </dl>
+    </details>
   );
 }
 
@@ -294,7 +324,8 @@ function RoleForm({
     },
     onError: err => err instanceof ApiError && form.setServerErrors(err.fields),
   });
-  const groups = [...new Set(catalogue.map(p => p.group))];
+  const offered = catalogue.filter(p => !RETIRED.has(p.codename));
+  const groups = [...new Set(offered.map(p => p.group))];
   const fieldErrors = save.error instanceof ApiError ? save.error.fields : {};
   const onField = ['slug', 'name', 'description'].some(name => fieldErrors[name]);
 

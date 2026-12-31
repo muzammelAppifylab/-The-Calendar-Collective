@@ -107,7 +107,7 @@ export const waitlistRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.query('appointmentId'));
     const service = id ? await db.appointment.findFirst({where: {AND: [{id}, servicesOfWho(await readReachOf(c, PERMISSIONS.BOOKING_READ, PERMISSIONS.BOOKING_READ))]}, select: {id: true}}) : null;
-    if (!service) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!service) return c.json(problem('not_found', 'No such service.'), 404);
     c.header('Cache-Control', 'private, no-store');
     return c.json({items: await waitingRows(db, service.id, await can(c, PERMISSIONS.BOOKING_EMAILS))});
   })

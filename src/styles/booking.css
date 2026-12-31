@@ -693,13 +693,6 @@
   font-size: 0.8125rem;
 }
 
-/* The duration is the summary's one italic flourish ("30 min"). */
-.fact-duration {
-  font-family: var(--font-display);
-  font-style: italic;
-  font-size: 1.0625rem;
-}
-
 .fact-price {
   font-weight: 600;
 }

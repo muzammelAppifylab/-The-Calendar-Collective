@@ -37,21 +37,77 @@ function useDialog(open: boolean, onClose: () => void, dismissible: boolean) {
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    // Esc: the browser closes the dialog unless we say no (a save is running).
+    // Another way to close than Esc (a Back gesture): the browser closes the dialog unless we say no (a save is running).
     const cancel = (event: Event) => {
       // A file picker inside, closed without a file, says "cancel" too, and it bubbles.
       if (event.target !== dialog) return;
       event.preventDefault();
       if (dismissible) onClose();
     };
+    // The browser can close it without asking (a second Back gesture): open again, then the same question as before.
+    const closed = () => {
+      if (!open) return;
+      dialog.showModal();
+      if (dismissible) onClose();
+    };
     dialog.addEventListener('cancel', cancel);
-    return () => dialog.removeEventListener('cancel', cancel);
-  }, [onClose, dismissible]);
+    dialog.addEventListener('close', closed);
+    return () => {
+      dialog.removeEventListener('cancel', cancel);
+      dialog.removeEventListener('close', closed);
+    };
+  }, [open, onClose, dismissible]);
   // A click on the backdrop (the dialog box itself, outside its content) closes it.
   const onClick = (event: React.MouseEvent<HTMLDialogElement>) => {
     if (dismissible && event.target === event.currentTarget) onClose();
   };
-  return {ref, onClick};
+  // Esc is ours: left to Chrome, one press can close every open dialog at once. A menu inside that used it has said so.
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (dismissible) onClose();
+  };
+  return {ref, onClick, onKeyDown};
+}
+
+type Unsaved = {mark: (part: string, unsaved: boolean) => void; leave: () => void};
+const UnsavedContext = createContext<Unsaved | null>(null);
+
+/** A part of a dialog with its own Save (a note, an invite) says that something typed in it isn't saved yet. */
+export function useUnsaved(unsaved: boolean) {
+  const mark = useContext(UnsavedContext)?.mark;
+  const part = useId();
+  useEffect(() => {
+    mark?.(part, unsaved);
+    return () => mark?.(part, false);
+  }, [mark, part, unsaved]);
+}
+
+/** The Close button of a dialog that only shows things, with parts that save themselves: asks before losing what is typed in one. */
+export function CloseButton({children = 'Close'}: {children?: ReactNode}) {
+  return (
+    <Button variant="secondary" onClick={useContext(UnsavedContext)?.leave}>
+      {children}
+    </Button>
+  );
+}
+
+/** Closing a dialog, asking first when something in it would be lost. */
+function useLeave(open: boolean, onClose: () => void, unsaved: boolean | undefined) {
+  const confirm = useContext(ConfirmContext);
+  const typed = useRef(false);
+  const parts = useRef(new Set<string>());
+  useEffect(() => {
+    if (open) typed.current = false;
+  }, [open]);
+  const leave = useCallback(() => {
+    const lost = (unsaved ?? typed.current) || parts.current.size > 0;
+    if (!lost || !confirm) return onClose();
+    void confirm({title: 'Leave without saving?', body: 'What you typed here is lost.', confirmLabel: 'Leave', cancelLabel: 'Keep editing'}).then(ok => ok && onClose());
+  }, [confirm, onClose, unsaved]);
+  const mark = useCallback((part: string, on: boolean) => void (on ? parts.current.add(part) : parts.current.delete(part)), []);
+  const context = useMemo(() => ({mark, leave}), [mark, leave]);
+  return {leave, typed, context};
 }
 
 type DialogProps = {
@@ -64,6 +120,8 @@ type DialogProps = {
   footer?: ReactNode;
   /** False while an action runs: Esc, the backdrop and × do nothing. */
   dismissible?: boolean;
+  /** Something typed here would be lost: Esc, the backdrop and × ask first. A `Drawer` with `onSubmit` sees typing by itself. */
+  unsaved?: boolean;
   size?: 'sm' | 'md' | 'lg';
 };
 
@@ -71,23 +129,26 @@ type DialogProps = {
  * A centred dialog for a short task or a question (invite someone, rename,
  * confirm). Long forms and record details belong in a `Drawer`.
  */
-export function Modal({open, onClose, title, description, children, footer, dismissible = true, size = 'md'}: DialogProps) {
-  const {ref, onClick} = useDialog(open, onClose, dismissible);
+export function Modal({open, onClose, title, description, children, footer, dismissible = true, unsaved = false, size = 'md'}: DialogProps) {
+  const {leave, context} = useLeave(open, onClose, unsaved);
+  const {ref, onClick, onKeyDown} = useDialog(open, leave, dismissible);
   const id = useId();
   return (
-    <dialog ref={ref} className={`modal modal-${size}`} aria-labelledby={`${id}-title`} onClick={onClick}>
+    <dialog ref={ref} className={`modal modal-${size}`} aria-labelledby={`${id}-title`} onClick={onClick} onKeyDown={onKeyDown}>
       {open && (
-        <div className="modal-box">
-          <div className="modal-head">
-            <div>
-              <h2 id={`${id}-title`}>{title}</h2>
-              {description && <p>{description}</p>}
+        <UnsavedContext.Provider value={context}>
+          <div className="modal-box">
+            <div className="modal-head">
+              <div>
+                <h2 id={`${id}-title`}>{title}</h2>
+                {description && <p>{description}</p>}
+              </div>
+              <IconButton icon="x" label="Close" size="sm" onClick={leave} disabled={!dismissible} />
             </div>
-            <IconButton icon="x" label="Close" size="sm" onClick={onClose} disabled={!dismissible} />
+            {children && <div className="modal-body">{children}</div>}
+            {footer && <div className="modal-foot">{footer}</div>}
           </div>
-          {children && <div className="modal-body">{children}</div>}
-          {footer && <div className="modal-foot">{footer}</div>}
-        </div>
+        </UnsavedContext.Provider>
       )}
     </dialog>
   );
@@ -97,6 +158,7 @@ export function Modal({open, onClose, title, description, children, footer, dism
  * A panel that slides in from the right: a create / edit form, a record's
  * details, a filter panel. Put the form's `<form>` around the WHOLE drawer
  * content (pass it as `as="form"` props) so the footer's submit button works.
+ * In a form, Esc, a click beside it and × first ask once something was typed: only Cancel throws it away unasked.
  */
 export function Drawer({
   open,
@@ -106,28 +168,43 @@ export function Drawer({
   children,
   footer,
   dismissible = true,
+  unsaved,
   onSubmit,
 }: DialogProps & {onSubmit?: (event: React.FormEvent<HTMLFormElement>) => void}) {
-  const {ref, onClick} = useDialog(open, onClose, dismissible);
+  const {leave, typed, context} = useLeave(open, onClose, unsaved);
+  const {ref, onClick, onKeyDown} = useDialog(open, leave, dismissible);
   const id = useId();
   const content = (
-    <>
+    <UnsavedContext.Provider value={context}>
       <div className="drawer-head">
         <div>
           <h2 id={`${id}-title`}>{title}</h2>
           {description && <p>{description}</p>}
         </div>
-        <IconButton icon="x" label="Close" size="sm" onClick={onClose} disabled={!dismissible} />
+        <IconButton icon="x" label="Close" size="sm" onClick={leave} disabled={!dismissible} />
       </div>
       <div className="drawer-body">{children}</div>
       {footer && <div className="drawer-foot">{footer}</div>}
-    </>
+    </UnsavedContext.Provider>
   );
   return (
-    <dialog ref={ref} className="drawer" aria-labelledby={`${id}-title`} onClick={onClick}>
+    <dialog ref={ref} className="drawer" aria-labelledby={`${id}-title`} onClick={onClick} onKeyDown={onKeyDown}>
       {open &&
         (onSubmit ? (
-          <form className="drawer-box" noValidate onSubmit={onSubmit}>
+          <form
+            className="drawer-box"
+            noValidate
+            onSubmit={onSubmit}
+            onClick={event => {
+              // A switch is a button: turning it is a change too, and no `change` event says so.
+              const target = event.target as Element;
+              if (event.currentTarget.contains(target) && target.closest('[role="switch"]')) typed.current = true;
+            }}
+            onChange={event => {
+              // Another form opened from this one passes its changes on; and looking for something isn't work to lose.
+              if (!event.currentTarget.contains(event.target as Node)) return;
+              if (!(event.target instanceof HTMLInputElement && event.target.type === 'search')) typed.current = true;
+            }}>
             {content}
           </form>
         ) : (

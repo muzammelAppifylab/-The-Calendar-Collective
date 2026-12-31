@@ -25,7 +25,7 @@ describe('npm run platform -- demo-login (docs/agent/store-apps.md)', () => {
     const entries = catalogueEntries(sources);
     const byCode = new Map(entries.map((e: {codename: string}) => [e.codename, e]));
     expect(byCode.get('site:user:read')).toMatchObject({title: 'See users', group: 'Users'});
-    expect(byCode.get('site:appointment:manage')).toMatchObject({title: 'Manage appointments', group: 'Appointments', roles: ['admin']});
+    expect(byCode.get('site:appointment:manage')).toMatchObject({title: 'Manage services', group: 'Services', roles: ['admin']});
     expect(byCode.has('*')).toBe(true);
   });
 

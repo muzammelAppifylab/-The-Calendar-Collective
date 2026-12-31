@@ -32,7 +32,7 @@ business runs everything from one dashboard: bookings, staff, payments, reminder
 | **Clients** | Everybody who booked or was added, with notes and lists |
 | **Settings** | Everything set once: emails, booking rules, team, access |
 
-Eleven bigger tools are off until the owner turns them on in **Settings › More tools**: events, polls, templates, teams,
+Eleven bigger tools are off until the owner turns them on in **Settings › Extra tools**: events, polls, templates, teams,
 question forms, packages, coupons, payment links, news emails, webhooks and API keys.
 
 ---

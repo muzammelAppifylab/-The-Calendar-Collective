@@ -4,7 +4,7 @@ import {createElement} from 'react';
 import {renderToString} from 'react-dom/server';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
-import {readyText} from '../src/lib/automations';
+import {readyText, readableText} from '../src/lib/automations';
 import {ALL_NOTICES} from '../src/lib/notice-choices';
 import type {Abilities} from '../src/lib/types';
 import {routeTree} from '../src/portal/routes';
@@ -55,7 +55,7 @@ describe('the Emails screen', () => {
 
   it('one list of what a booking sends, and a warning about a second email', async () => {
     const {html} = await open('/emails', ADMIN);
-    for (const text of ['Booking emails', 'News', 'Team', 'Before and after', 'Changes', 'Requests', 'Payments', 'Always on', 'On for 2 of 3', 'When they don’t finish booking', RULE.subject, 'Second email']) expect(html, text).toContain(text);
+    for (const text of ['Booking emails', 'News', 'Team', 'Before and after', 'Changes', 'Requests', 'Payments', 'Always on', 'On for 2 of 3', 'When they don’t finish booking', readableText(RULE.subject), 'Second email']) expect(html, text).toContain(text);
   });
 
   const NO_TOOLS: [readonly unknown[], unknown][] = [[['booking-settings', 'extras'], {on: []}]];

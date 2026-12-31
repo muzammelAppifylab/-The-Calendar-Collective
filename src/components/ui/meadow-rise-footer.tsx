@@ -802,7 +802,7 @@ const LOGO_DOTS: number[][] = [[624,340],[688,340],[752,340],[817,340],[559,405]
 function CalendarLogo() {
   const d = (ms: number) => ({ "--d": ms }) as React.CSSProperties
   return (
-    <svg className="mrl" viewBox="0 0 424 470" width="30" height="33" role="img" aria-label="The Calendar Collective">
+    <svg className="mrl" viewBox="0 0 424 470" width="30" height="33" aria-hidden="true">
       <g transform="translate(-476 -153)">
         <rect className="mrl-tile" style={d(1250)} x="476" y="190" width="424" height="424" rx="54" fill="#4340cb" />
         <path className="mrl-tile" style={d(1330)} d="M507 290H869V561a22 22 0 0 1-22 22H529a22 22 0 0 1-22-22Z" fill="#fff" />

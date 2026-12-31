@@ -91,11 +91,11 @@ export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fi
 
   if (partial) {
     if (has('trigger')) fields.trigger = 'The trigger can’t change. Make a new email instead.';
-    if (has('appointmentId')) fields.appointmentId = 'The appointment can’t change. Make a new email instead.';
+    if (has('appointmentId')) fields.appointmentId = 'The service can’t change. Make a new email instead.';
   } else {
     if (v.appointmentId === null || v.appointmentId === undefined) input.appointmentId = null;
     else if (idOf(v.appointmentId) && typeof v.appointmentId === 'number') input.appointmentId = v.appointmentId;
-    else fields.appointmentId = 'Choose an appointment, or every appointment.';
+    else fields.appointmentId = 'Choose a service, or every service.';
     if (TRIGGERS.includes(v.trigger as Trigger)) input.trigger = v.trigger as Trigger;
     else fields.trigger = 'Choose when it is sent.';
   }
@@ -278,14 +278,14 @@ const scopeQuery = validator('query', (value, c) => {
   const raw = value.appointmentId;
   if (raw === undefined || raw === '') return {appointmentId: null as number | null};
   const id = idOf(raw);
-  return id ? {appointmentId: id as number | null} : c.json(problem('not_found', 'No such appointment.'), 404);
+  return id ? {appointmentId: id as number | null} : c.json(problem('not_found', 'No such service.'), 404);
 });
 
 const orderBody = validator('json', (value, c) => {
   const v = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const appointmentId = v.appointmentId === null || v.appointmentId === undefined ? null : idOf(v.appointmentId);
   const ids = Array.isArray(v.ids) ? v.ids.map(idOf) : [];
-  if (appointmentId === undefined) return c.json(invalid({appointmentId: 'Choose an appointment, or every appointment.'}), 422);
+  if (appointmentId === undefined) return c.json(invalid({appointmentId: 'Choose a service, or every service.'}), 422);
   if (!ids.length || ids.length > L.globalRules || ids.some(id => id === undefined) || new Set(ids).size !== ids.length) {
     return c.json(invalid({ids: 'Send every automation of this list once, in the new order.'}), 422);
   }
@@ -323,7 +323,7 @@ export const automationRoutes = new Hono()
   .get('/', scopeQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const {appointmentId} = c.req.valid('query');
     const scope = await scopeOf(c, true);
-    if (!(await scopeAllowed(c.var.db, appointmentId, scope))) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!(await scopeAllowed(c.var.db, appointmentId, scope))) return c.json(problem('not_found', 'No such service.'), 404);
     // Bounded by the cap (one page). Index: (appointment_id, position).
     const rows = await c.var.db.notificationRule.findMany({
       where: {appointmentId},
@@ -387,11 +387,11 @@ export const automationRoutes = new Hono()
       scopeAllowed(db, appointmentId, scope),
       db.notificationRule.findMany({where: {appointmentId}, select: {position: true}, orderBy: {position: 'desc'}, take: capOf(appointmentId)}),
     ]);
-    if (!allowed) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!allowed) return c.json(problem('not_found', 'No such service.'), 404);
     const wrong = await contentProblem(c, db, appointmentId, scope, {subject: input.subject!, body: input.body!, texts: input.texts, recipient: input.recipient!, addressId: input.addressId, conditions: parsed.conditions});
     if (wrong) return c.json(invalid(wrong), 422);
     if (existing.length >= capOf(appointmentId)) {
-      const where = appointmentId === null ? 'for every appointment' : 'per appointment';
+      const where = appointmentId === null ? 'for every service' : 'per service';
       return c.json(problem('too_many_automations', `At most ${capOf(appointmentId)} emails of your own ${where}. Delete one first.`), 409);
     }
     const row = await db.notificationRule.create({
@@ -421,7 +421,7 @@ export const automationRoutes = new Hono()
     const {appointmentId, ids} = c.req.valid('json');
     const db = c.var.db;
     const scope = await scopeOf(c);
-    if (!(await scopeAllowed(db, appointmentId, scope))) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!(await scopeAllowed(db, appointmentId, scope))) return c.json(problem('not_found', 'No such service.'), 404);
     const rows = await db.notificationRule.findMany({where: {appointmentId}, select: {id: true}, take: capOf(appointmentId) + 1});
     const known = new Set(rows.map(r => r.id));
     if (rows.length !== ids.length || ids.some(id => !known.has(id))) {
@@ -445,7 +445,7 @@ export const automationRoutes = new Hono()
     if (!found) return notFound(c);
     // The rating email: its words and its moment are staff's, who gets it and whether it runs at all are not.
     if (found.askRating && input.recipient !== undefined && input.recipient !== 'guest') return c.json(invalid({recipient: 'This email asks the client how it was: it goes to the client.'}), 422);
-    if (found.askRating && input.active && !(await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_off', 'Turn on ratings in Booking settings first.'), 409);
+    if (found.askRating && input.active && !(await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_off', 'Turn on ratings in Settings first.'), 409);
     const trigger = found.trigger as Trigger;
     if (input.offsetMin !== undefined) {
       const wrongOffset = offsetProblem(trigger, input.offsetMin);
@@ -509,7 +509,7 @@ export const automationRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     const scope = await scopeOf(c);
     const asks = id && (await db.notificationRule.findFirst({where: {AND: [ruleWhere(id, scope), {askRating: true}]}, select: {id: true}}));
-    if (asks && (await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_on', 'This email asks clients to rate their visit. Turn off ratings in Booking settings instead.'), 409);
+    if (asks && (await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_on', 'This email asks clients to rate their visit. Turn off ratings in Settings instead.'), 409);
     // Its notices go with it (cascade, index on rule_id): nothing more is sent for it.
     const {count} = id ? await db.notificationRule.deleteMany({where: ruleWhere(id, scope)}) : {count: 0};
     if (!count) return notFound(c);

@@ -128,11 +128,6 @@ body[data-bare] .book-page {
   text-align: right;
 }
 
-/* No slanted letters in Arabic. */
-[lang='ar'] .fact-duration {
-  font-style: normal;
-}
-
 /* Letters that join up fall apart when they are spaced or capitalised. */
 :is([lang='ar'], [lang='bn']) :is(h1, h2, h3, .t-label, .cal-weekday, .cal-week-name, .agenda-day, .date-ticket-wd, .ms-embed-foot, .bk-ticket-month, .bk-pass-grid dt) {
   letter-spacing: normal;
@@ -1959,4 +1954,32 @@ section + section > .bk-step-title {
   .start-panel {
     padding: var(--space-4);
   }
+}
+
+/* The way back to every service, above the panel. */
+.bk-services {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.bk-services:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.bk-services:focus-visible {
+  outline: none;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--focus-ring);
+}
+
+[dir='rtl'] .bk-services svg {
+  transform: scaleX(-1);
 }

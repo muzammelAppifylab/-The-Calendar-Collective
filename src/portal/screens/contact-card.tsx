@@ -6,7 +6,7 @@ import {ApiError} from '../api';
 import {formatWhen} from '../booking-shared';
 import {contactApi, contactSetupQuery} from '../contact-api';
 import {ItemForm} from './contact-setup';
-import {Badge, Button, Card, Checkbox, ErrorNote, Field, IconButton, LoadMore, useConfirm, useForm, useToast} from '../ui';
+import {Badge, Button, Card, Checkbox, ErrorNote, Field, IconButton, LoadMore, useConfirm, useForm, useToast, useUnsaved} from '../ui';
 
 /** The parts of a contact staff write themselves (the drawer of contacts.tsx). */
 
@@ -66,6 +66,7 @@ export function NotesCard({id, card}: {id: string; card: ContactCard}) {
   const saved = useSaved();
   const confirm = useConfirm();
   const form = useForm({note: ''}, {note: [v => (v.trim() ? null : 'Write a note first.')]});
+  useUnsaved(form.values.note.trim() !== '');
   const add = useMutation({
     mutationFn: (body: string) => contactApi.addNote(id, body),
     onSuccess: () => {

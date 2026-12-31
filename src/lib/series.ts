@@ -58,7 +58,7 @@ export interface Visits {
 export interface StaffVisits {
   kind: Visits['kind'];
   every: Every | null;
-  visits: {id: number; title: string; startsAt: string; status: BookingStatus}[];
+  visits: {id: number; title: string; startsAt: string; endsAt: string; status: BookingStatus}[];
   left: number;
 }
 

@@ -13,6 +13,8 @@ export const handleOf = (value: string): Handle | null =>
 
 /** A LIKE prefix: `\`, `%` and `_` typed by the viewer match themselves. */
 const prefix = (text: string) => `${text.replace(/[\\%_]/g, '\\$&')}%`;
+/** The same anywhere in the text (on the trigram indexes). */
+const part = (text: string) => `%${prefix(text)}`;
 
 /** The contacts search as the list takes it: spaces folded. Pure. */
 export const contactSearchOf = (value: unknown) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '');
@@ -133,10 +135,11 @@ export async function listContacts(
   let guestMatch = Prisma.sql`true`;
   let savedMatch = Prisma.sql`true`;
   if (search) {
-    const p = prefix(search);
+    // Any part of a name or a company; an address only from its start (below).
+    const p = part(search);
     // A WHERE pre-filter, not a filter over every group: the inner scans use the trigram indexes on
     // `bookings.first_name`, `last_name` and `email` (migration 20261218160000_booking_search_trgm).
-    const firstWord = prefix(search.split(' ')[0]!);
+    const firstWord = part(search.split(' ')[0]!);
     const name = Prisma.sql`(b."first_name" ILIKE ${p} OR b."last_name" ILIKE ${p} OR (b."first_name" ILIKE ${firstWord} AND (b."first_name" || ' ' || b."last_name") ILIKE ${p}))`;
     // An address only for holders of `site:booking:emails`, by prefix: a guest's (stored lower-cased, trigram
     // index); an account's read through the accounts with a booking in scope (`users` is the template's table:

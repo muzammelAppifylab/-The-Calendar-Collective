@@ -19,8 +19,8 @@ export const EVENT_BITS: Record<WebhookEvent, number> = {
 export const EVENT_LABELS: Record<WebhookEvent, {label: string; help: string}> = {
   'booking.created': {label: 'Booking created', help: 'A booking is confirmed (a paid one once it is paid).'},
   'booking.rescheduled': {label: 'Booking rescheduled', help: 'A booking moved to another time: the new and the old times.'},
-  'booking.cancelled': {label: 'Booking cancelled', help: 'The invitee or a host cancelled a confirmed booking.'},
-  'booking.no_show': {label: 'No-show', help: 'A host marked the invitee as not attending.'},
+  'booking.cancelled': {label: 'Booking cancelled', help: 'The client or a host cancelled a confirmed booking.'},
+  'booking.no_show': {label: 'No-show', help: 'A host marked the client as not attending.'},
 };
 
 export const isWebhookEvent = (value: unknown): value is WebhookEvent => WEBHOOK_EVENTS.includes(value as WebhookEvent);

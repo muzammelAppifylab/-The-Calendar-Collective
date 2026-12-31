@@ -1,4 +1,4 @@
-import type {QueryClient} from '@tanstack/react-query';
+import {type QueryClient, useQuery} from '@tanstack/react-query';
 import {
   createRootRouteWithContext,
   createRoute,
@@ -18,8 +18,9 @@ import {useEffect, useRef, useState} from 'react';
 
 import {SITE} from '../content/site';
 import {ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod, isActivityKind, isActivityPeriod} from '../lib/activity';
+import {CONTACT_ID_RE} from '../lib/contacts';
 import {readCode} from '../lib/events';
-import {EXTRAS} from '../lib/extras';
+import type {Extra} from '../lib/extras';
 import {backendOnly} from '../platform/backend-only';
 import {logout} from '../platform/browser';
 import {
@@ -63,7 +64,7 @@ import {
 import {ConnectBar} from './connect-now';
 import {contactSetupQuery} from './contact-api';
 import {firstMode, visibleRange} from './calendar-dates';
-import {allowed, type Gate, SELLING_TABS, SETTINGS_ITEMS, settingsFor} from './settings-nav';
+import {allowed, type Gate, isStaff, SELLING_TABS, SETTINGS_GATE, SETTINGS_TABS, type SettingsTab} from './settings-nav';
 import {useMe, useSite} from './shared';
 import {
   Avatar,
@@ -99,7 +100,7 @@ const newSearch = (search: Record<string, unknown>): {new?: 1} =>
  *      LAZY (`lazyRouteComponent(() => import('./screens/<name>'), 'Name')`)
  *      so its code loads on first use (or on hover), never in the first bundle;
  *   4. its route in `routeTree`;
- *   5. one item in `SETTINGS_GROUPS` (`settings-nav.ts`), or in `NAV_ITEMS` if people need it every day.
+ *   5. one item in `NAV_GROUPS`.
  * Never a plain `<a href>` to a portal path: it reloads the whole app.
  */
 
@@ -147,30 +148,69 @@ export function RouteError({error}: ErrorComponentProps) {
   );
 }
 
-/** `under`: the item stays lit on these addresses too. */
-type NavItem = Gate & {to: string; label: string; icon: IconName; exact?: boolean; under?: string[]};
+type NavItem = Gate & {
+  to: string;
+  label: string;
+  icon: IconName;
+  exact?: boolean;
+  /** Only once one of these tools is on (Settings › Extra tools). */
+  extra?: Extra[];
+};
 
 /** Backend only (`site-mode.json`): no website, so no link back to it. */
 const hasWebsite = !backendOnly;
 
 /**
- * The sidebar: one flat list, no group headings. `ability` hides an item the
- * visitor may not use; that only HIDES it, the route's guard is the enforcement.
- * Six at most: a screen somebody opens once goes under Settings (`settings-nav.ts`).
+ * The sidebar, in groups named for what somebody came to do. `ability` hides an item the visitor may not use, and a
+ * group with nothing left in it; that only HIDES it, the route's guard is the enforcement.
  */
-const NAV_ITEMS: NavItem[] = [
-  {to: '/', label: 'Overview', icon: 'dashboard', exact: true, under: ['/analytics']},
-  // Who only has bookings finds the events there: the list of people and the door.
-  {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup', 'seeBookings', 'seeOwnBookings']},
-  {to: '/availability', label: 'Availability', icon: 'clock', ability: ['manageSchedules', 'manageOwnSchedules', 'seeSetup']},
-  {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
-  {to: '/contacts', label: 'Clients', icon: 'contact', ability: ['seeBookings', 'seeOwnBookings']},
-  // What is set once: every screen under it is in `settings-nav.ts`. Left out for who has none of them.
-  {to: '/settings', label: 'Settings', icon: 'settings', under: SETTINGS_ITEMS.map(item => item.to)},
+const NAV_GROUPS: {title?: string; items: NavItem[]}[] = [
+  {
+    items: [
+      {to: '/', label: 'Overview', icon: 'dashboard', exact: true},
+      {to: '/analytics', label: 'Analytics', icon: 'chart', ability: ['seeBookings', 'seeOwnBookings']},
+    ],
+  },
+  {
+    title: 'Bookings',
+    items: [
+      {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
+      {to: '/contacts', label: 'Clients', icon: 'contact', ability: ['seeBookings', 'seeOwnBookings']},
+    ],
+  },
+  {
+    title: 'Services',
+    items: [
+      // Who only has bookings finds the events there: the list of people and the door.
+      {to: '/appointments', label: 'Services', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup', 'seeBookings', 'seeOwnBookings']},
+      {to: '/availability', label: 'Availability', icon: 'clock', ability: ['manageSchedules', 'manageOwnSchedules', 'seeSetup']},
+      {to: '/payments', label: 'Packages, coupons and links', icon: 'credit-card', ability: ['managePayments', 'seePayments'], extra: ['packages', 'coupons', 'paylinks']},
+    ],
+  },
+  {
+    title: 'Team',
+    items: [
+      {to: '/users', label: 'People', icon: 'users', ability: 'manageUsers'},
+      {to: '/roles', label: 'Roles', icon: 'shield', ability: 'manageRoles'},
+      {to: '/activity', label: 'Activity', icon: 'activity', ability: 'readAudit'},
+    ],
+  },
+  {
+    title: 'Website',
+    items: [
+      {to: '/profile', label: 'Your page', icon: 'globe', ability: ['manageHostProfiles', 'manageOwnHostProfile', 'seeSetup']},
+      // Its News part is for who manages every booking and sees the addresses.
+      {to: '/emails', label: 'Emails', icon: 'mail', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup'], together: ['manageBookings', 'seeBookingEmails']},
+      {to: '/webhooks', label: 'Webhooks and API', icon: 'code', ability: ['manageWebhooks', 'seeWebhooks', 'manageApiKeys'], extra: ['webhooks', 'api']},
+    ],
+  },
 ];
 
-/** Pinned to the bottom of the sidebar: the visitor's own things. (The way back to the website: the logo and the user menu.) */
-const NAV_FOOT_ITEMS: NavItem[] = [
+/** Set once: at the bottom of the menu. */
+const SETTINGS_ITEM: NavItem = {to: '/settings', label: 'Settings', icon: 'settings', ...SETTINGS_GATE};
+
+/** A client's whole menu; staff have these two in the menu under their name. */
+const CLIENT_ITEMS: NavItem[] = [
   {to: '/my-bookings', label: 'Your bookings', icon: 'calendar'},
   {to: '/account', label: 'Your account', icon: 'user'},
 ];
@@ -236,8 +276,8 @@ function useTheme() {
 
 /**
  * The app shell (after Zapier): a full-width top bar (brand / screen title,
- * theme, the user's menu), a sidebar (Create menu, flat nav, a card back to
- * the website) and the screen beside it; a drawer with a scrim on small screens. Every screen renders
+ * theme, the user's menu), a sidebar (Create menu, grouped nav, Settings and the way back to
+ * the website at the bottom) and the screen beside it; a drawer with a scrim on small screens. Every screen renders
  * inside it, with toasts (`useToast`) and confirmations (`useConfirm`)
  * mounted once here. Nothing here reloads the page.
  */
@@ -273,16 +313,18 @@ function Shell() {
   const navigate = useNavigate();
   const title = useScreenTitle();
   const siteName = site.data?.site?.name;
-  const {heading, resolved} = useNavigationFocus(title, siteName);
   // The address inside the portal, without its `/dashboard`.
   const at = useRouterState({select: s => s.matches.at(-1)?.fullPath.replace(/\/+$/, '') || '/'});
-  const inSettings = SETTINGS_ITEMS.some(item => item.to === at);
+  const {heading, resolved} = useNavigationFocus(title, siteName);
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useTheme();
   // `logout()` reloads the page when it is done, so pending never needs resetting.
   const [signingOut, setSigningOut] = useState(false);
   const viewer = me.data?.viewer;
   const abilities = me.data?.abilities;
+  const staff = isStaff(abilities);
+  // Read only once there is somebody to show a tool to: a client may not.
+  const extras = useQuery({...extrasQuery, enabled: staff}).data?.on ?? [];
   // Signed out meanwhile (or never signed in, in the editor Preview, where
   // the host page cannot see the session): go and sign in, then come back.
   const signedOut = viewer !== undefined && viewer.state !== 'user';
@@ -306,8 +348,12 @@ function Shell() {
   const logo = site.data?.site?.logo;
   // The sidebar's Create menu: only what this visitor may create (the screen opens its drawer on `?new=1`).
   const createItems: MenuItem[] = [
+    ...(abilities?.manageBookings || abilities?.manageOwnBookings
+      ? [{label: 'Booking', icon: 'calendar-check' as const, onSelect: () => void navigate({to: '/bookings', search: {new: 1}})}]
+      : []),
+    ...(abilities?.manageBookings ? [{label: 'Client', icon: 'user-plus' as const, onSelect: () => void navigate({to: '/contacts', search: {new: 1}})}] : []),
     ...(abilities?.manageAppointments || abilities?.manageOwnAppointments
-      ? [{label: 'Appointment', icon: 'calendar' as const, onSelect: () => void navigate({to: '/appointments', search: {new: 1}})}]
+      ? [{label: 'Service', icon: 'calendar' as const, onSelect: () => void navigate({to: '/appointments', search: {new: 1}})}]
       : []),
   ];
   const onlyCreate = createItems.length === 1 && createItems[0] !== 'separator' ? createItems[0] : null;
@@ -317,6 +363,18 @@ function Shell() {
     {label: 'Dark', icon: 'moon', checked: theme === 'dark', onSelect: () => setTheme('dark')},
     {label: 'Same as this device', icon: 'monitor', checked: theme === 'system', onSelect: () => setTheme('system')},
   ];
+  const groups = [...NAV_GROUPS, ...(staff ? [] : [{items: CLIENT_ITEMS}])]
+    .map(group => ({...group, items: group.items.filter(item => allowed(item, abilities) && (!item.extra || item.extra.some(name => extras.includes(name))))}))
+    .filter(group => group.items.length);
+  /** Opened by its address, without what its menu item asks for: say so once, instead of a screen full of refusals. */
+  const here = [...NAV_GROUPS.flatMap(group => group.items), SETTINGS_ITEM].find(item => item.to === at);
+  const closed = Boolean(abilities && here && !allowed(here, abilities));
+  const navLink = (item: NavItem) => (
+    <Link key={item.to} to={item.to} className="app-nav-link" activeOptions={{exact: item.exact ?? false}}>
+      <Icon name={item.icon} size={18} />
+      {item.label}
+    </Link>
+  );
   return (
     <div className="app-shell" data-nav-open={open ? '' : undefined}>
       <header className="app-topbar">
@@ -361,6 +419,8 @@ function Shell() {
               }
               items={[
                 {label: 'Your account', icon: 'user', onSelect: () => void navigate({to: '/account'})},
+                // What they booked themselves, as a client.
+                ...(staff ? [{label: 'Bookings you made', icon: 'calendar' as const, onSelect: () => void navigate({to: '/my-bookings'})}] : []),
                 ...(hasWebsite
                   ? [{label: 'Back to the website', icon: 'globe' as const, onSelect: () => window.location.assign('/')}]
                   : []),
@@ -405,21 +465,26 @@ function Shell() {
           </div>
         )}
         <nav className="app-nav" aria-label="Dashboard">
-          {NAV_ITEMS.filter(item => allowed(item, abilities) && (item.to !== '/settings' || settingsFor(abilities, EXTRAS).length > 0)).map(item => (
-            <Link key={item.to} to={item.to} className={`app-nav-link${item.under?.includes(at) ? ' active' : ''}`} activeOptions={{exact: item.exact ?? false}}>
-              <Icon name={item.icon} size={18} />
-              {item.label}
-            </Link>
+          {groups.map((group, i) => (
+            <div key={group.title ?? `plain-${i}`} className="app-nav-group" role={group.title ? 'group' : undefined} aria-label={group.title}>
+              {group.title && (
+                <p className="app-nav-title" aria-hidden="true">
+                  {group.title}
+                </p>
+              )}
+              {group.items.map(navLink)}
+            </div>
           ))}
         </nav>
         <div className="app-sidebar-foot">
-          <nav className="app-nav app-nav-foot" aria-label="Your account">
-            {NAV_FOOT_ITEMS.filter(item => allowed(item, abilities)).map(item => (
-              <Link key={item.to} to={item.to} className="app-nav-link" activeOptions={{exact: item.exact ?? false}}>
-                <Icon name={item.icon} size={18} />
-                {item.label}
-              </Link>
-            ))}
+          <nav className="app-nav app-nav-foot" aria-label="More">
+            {allowed(SETTINGS_ITEM, abilities) && navLink(SETTINGS_ITEM)}
+            {hasWebsite && (
+              <a className="app-nav-link" href="/">
+                <Icon name="arrow-left" size={18} />
+                Back to the website
+              </a>
+            )}
           </nav>
         </div>
       </aside>
@@ -428,13 +493,22 @@ function Shell() {
       <div className="app-main">
         <main className="app-content" id="main">
           <ConnectBar />
-          {inSettings && (
-            <Link className="app-back" to="/settings">
-              <Icon name="arrow-left" size={16} />
-              Settings
-            </Link>
+          {closed ? (
+            <div className="app-page">
+              <EmptyState
+                icon="lock"
+                title="You don’t have access to this page"
+                action={
+                  <Link className={buttonClass({variant: 'secondary'})} to="/">
+                    Back to the overview
+                  </Link>
+                }>
+                Ask whoever manages this site if you need it.
+              </EmptyState>
+            </div>
+          ) : (
+            <Outlet />
           )}
-          <Outlet />
         </main>
       </div>
     </div>
@@ -451,6 +525,7 @@ const overviewRoute = createRoute({
     // The tiles the visitor may see, as the screen's `enabled` flags decide.
     const [me] = await Promise.all([queryClient.ensureQueryData(meQuery).catch(() => null), warm(queryClient.ensureQueryData(healthQuery), queryClient.ensureQueryData(twoFactorQuery), queryClient.ensureQueryData(siteQuery))]);
     const can = me?.abilities;
+    if (me && !isStaff(can)) return warm(queryClient.ensureInfiniteQueryData(myBookingsQuery('upcoming')));
     await warm(
       ...(can?.seeBookings || can?.seeOwnBookings
         ? [queryClient.ensureQueryData(firstTodayBookingsQuery()), queryClient.ensureQueryData(firstUpcomingBookingsQuery())]
@@ -486,8 +561,8 @@ const myBookingsRoute = createRoute({
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/users',
-  staticData: {title: 'Users'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(usersQuery({email: '', status: ''}))),
+  staticData: {title: 'People'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(usersQuery({find: '', status: ''}))),
   component: lazyRouteComponent(() => import('./screens/users'), 'Users'),
 });
 const rolesRoute = createRoute({
@@ -507,7 +582,7 @@ const inviteRoute = createRoute({
 const appointmentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/appointments',
-  staticData: {title: 'Appointments'},
+  staticData: {title: 'Services'},
   // `?edit=12`: that service's form; `?limits=1`: the host's meeting limits (Availability links to both).
   // `?tab=events&event=12&code=K7QM2XRA`: the Events tab, one of them, and a ticket's code (its QR opens this).
   validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; tab?: 'events' | 'templates' | 'forms'; event?: number; code?: string} => {
@@ -528,6 +603,8 @@ const availabilityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/availability',
   staticData: {title: 'Availability'},
+  // `?mine=1`: the viewer's own hours, even when they have none yet (the Overview's "Set your weekly hours").
+  validateSearch: (search: Record<string, unknown>): {mine?: 1} => (Number(search.mine) === 1 ? {mine: 1} : {}),
   loader: ({context: {queryClient}}) =>
     warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(hostCalendarsQuery(null)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/availability'), 'Availability'),
@@ -577,7 +654,7 @@ const paymentsRoute = createRoute({
     if (search.tab) return;
     const tools = await queryClient.ensureQueryData(extrasQuery).catch(() => null);
     const tab = SELLING_TABS.find(item => tools?.on.includes(item.extra))?.value;
-    throw tab ? redirect({to: '/payments', search: {tab}, replace: true}) : redirect({to: '/settings', hash: 'get-paid', replace: true});
+    throw tab ? redirect({to: '/payments', search: {tab}, replace: true}) : redirect({to: '/settings', search: {tab: 'payments'}, replace: true});
   },
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/selling'), 'Selling'),
@@ -596,10 +673,11 @@ const bookingsRoute = createRoute({
   // `?tab=pending`: a link can open one status tab (Upcoming is the default, no param);
   // `?view=calendar`: the calendar instead of the list.
   // `?needs=answer|refund|host`: only what waits for staff (the overview's notices link there).
-  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'; needs?: BookingNeed} => {
+  // `?new=1`: the "New booking" form (the sidebar's Create menu).
+  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'; needs?: BookingNeed; new?: 1} => {
     const tab = BOOKING_TABS.find(item => item.value === search.tab)?.value;
     const needs = BOOKING_NEEDS.find(item => item === search.needs);
-    return {...(needs && search.view !== 'calendar' ? {needs} : {}), ...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {})};
+    return {...newSearch(search), ...(needs && search.view !== 'calendar' ? {needs} : {}), ...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {})};
   },
   loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming', needs: search.needs ?? '', calendar: search.view === 'calendar'}) as const,
   loader: ({context: {queryClient}, deps}) =>
@@ -618,7 +696,11 @@ const contactsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/contacts',
   staticData: {title: 'Clients'},
-  validateSearch: (search: Record<string, unknown>): {tab?: 'emails'} => (search.tab === 'emails' ? {tab: 'emails'} : {}),
+  // `?new=1`: the "Add client" form (the sidebar's Create menu); `?client=u12`: that client's card (a name on a booking).
+  validateSearch: (search: Record<string, unknown>): {tab?: 'emails'; new?: 1; client?: string} => {
+    if (search.tab === 'emails') return {tab: 'emails'};
+    return {...newSearch(search), ...(typeof search.client === 'string' && CONTACT_ID_RE.test(search.client) ? {client: search.client} : {})};
+  },
   // Where news emails were before.
   beforeLoad: ({search}) => {
     if (search.tab === 'emails') throw redirect({to: '/emails', search: {tab: 'news'}, replace: true});
@@ -658,18 +740,30 @@ const embedsRoute = createRoute({
     throw redirect({to: '/appointments', replace: true});
   },
 });
+/** Its address before Settings was one screen: saved links go on working. */
 const bookingSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/booking-settings',
-  staticData: {title: 'Booking settings'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(bookingSettingsQuery)),
-  component: lazyRouteComponent(() => import('./screens/booking-settings'), 'BookingSettings'),
+  beforeLoad: () => {
+    throw redirect({to: '/settings', replace: true});
+  },
 });
+/** Links to a part of Settings from before it had tabs. */
+const OLD_PARTS: Record<string, SettingsTab> = {'get-paid': 'payments', 'more-tools': 'tools'};
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
   staticData: {title: 'Settings'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(extrasQuery)),
+  // `?tab=payments`: one part of it.
+  validateSearch: (search: Record<string, unknown>): {tab?: SettingsTab} => {
+    const tab = SETTINGS_TABS.find(item => item.value === search.tab)?.value;
+    return tab ? {tab} : {};
+  },
+  beforeLoad: ({location}) => {
+    const tab = OLD_PARTS[location.hash];
+    if (tab) throw redirect({to: '/settings', search: {tab}, replace: true});
+  },
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(bookingSettingsQuery)),
   component: lazyRouteComponent(() => import('./screens/settings'), 'Settings'),
 });
 const activityRoute = createRoute({

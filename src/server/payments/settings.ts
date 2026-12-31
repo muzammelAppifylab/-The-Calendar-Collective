@@ -1,4 +1,5 @@
 import type {PriceOption} from '../../lib/booking';
+import {SiteKeyMissing} from '../../platform/api';
 import type {PrismaClient} from '../../platform/db';
 import {isProvider, type Mode, type Provider, providerMode} from '../../platform/payment-providers';
 import {type Catalogue, listPrices, type PaymentResult} from '../../platform/payments';
@@ -85,7 +86,11 @@ export async function sellingCatalogue(
     const prices = await providerPriceOptions(db, picked.provider, picked.mode);
     return {ok: true, provider: picked.provider, mode: picked.mode, ready: picked.mode !== null, prices};
   }
-  const catalogue = await builtInPrices(requestUrl, wanted);
+  const catalogue = await builtInPrices(requestUrl, wanted).catch((error: unknown) => {
+    // Your own computer has no Site Key: say so, instead of a 500 on every screen that shows a price.
+    if (error instanceof SiteKeyMissing) return {ok: false as const, message: 'Built-in payments aren’t connected on this computer (no Site Key).'};
+    throw error;
+  });
   if (!catalogue.ok) return {ok: false, message: catalogue.message};
   const prices = catalogue.data.prices
     .filter(p => p.interval === 'one_time')

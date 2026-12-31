@@ -69,7 +69,7 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
       onClose={close}
       dismissible={!save.isPending}
       title="Meeting limits"
-      description="The most meetings a host takes across all their appointments. Each appointment can have its own limits too: whichever is reached first applies."
+      description="The most meetings a host takes across all their services. Each service can have its own limits too: whichever is reached first applies."
       onSubmit={readOnly ? event => event.preventDefault() : form.submit(values => save.mutate(values))}
       footer={
         readOnly ? (
@@ -108,7 +108,7 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
           <LoadingBlock rows={3} />
         ) : (
           <>
-            <p className="muted">Counted in each appointment's time zone; weeks run Monday to Sunday. A group slot counts as one meeting. Leave a field empty for no limit.</p>
+            <p className="muted">Counted in each service's time zone; weeks run Monday to Sunday. A group slot counts as one meeting. Leave a field empty for no limit.</p>
             <ReadOnlyFields readOnly={readOnly}>
               <div className="form-stack">
                 <LimitInputs field={form.field} error={form.error} values={form.values} />

@@ -11,7 +11,7 @@ import {PayLinksPanel} from './pay-links';
 
 /**
  * `/dashboard/payments?tab=…`: packages, coupons and payment links. Each is off until the owner turns it on (Settings ›
- * More tools); a direct link still opens one. How clients pay is on Settings (`pay-choice.tsx`).
+ * Extra tools); a direct link still opens one. How clients pay is on Settings (`pay-choice.tsx`).
  */
 export function Selling() {
   const navigate = useNavigate();

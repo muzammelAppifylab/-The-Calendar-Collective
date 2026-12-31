@@ -96,7 +96,7 @@ export const visitRoutes = new Hono()
     return c.json({
       kind: (series?.kind ?? 'SERIES') as Visits['kind'],
       every: (series?.every ?? null) as Every | null,
-      visits: rows.map(r => ({id: r.id, title: r.appointment.title, startsAt: r.startsAt.toISOString(), status: r.status as BookingStatus})),
+      visits: rows.map(r => ({id: r.id, title: r.appointment.title, startsAt: r.startsAt.toISOString(), endsAt: r.endsAt.toISOString(), status: r.status as BookingStatus})),
       left: rows.filter(r => r.status === 'CONFIRMED' && r.endsAt.getTime() > now).length,
     } satisfies StaffVisits);
   })

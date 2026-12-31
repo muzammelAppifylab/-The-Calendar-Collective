@@ -41,7 +41,7 @@ export const STAT_KEYS = ['created', 'cancelled', 'rescheduled', 'noShow'] as co
 
 export const STAT_LABELS: Record<keyof StatCounts, {label: string; help: string}> = {
   created: {label: 'Booked', help: 'Bookings made, on the day they were made.'},
-  cancelled: {label: 'Cancelled', help: 'Bookings the invitee or a host cancelled, on the day they were cancelled.'},
+  cancelled: {label: 'Cancelled', help: 'Bookings the client or a host cancelled, on the day they were cancelled.'},
   rescheduled: {label: 'Rescheduled', help: 'Bookings moved to another time, on the day they were moved.'},
   noShow: {label: 'No-shows', help: 'Bookings marked as a no-show, on the day they were marked.'},
 };

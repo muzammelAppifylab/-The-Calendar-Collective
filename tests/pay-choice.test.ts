@@ -10,7 +10,7 @@ import type {Abilities} from '../src/lib/types';
 import {routeTree} from '../src/portal/routes';
 
 /**
- * No Payments screen: the built-in payments are managed where the site is managed. Settings keeps one closed line with
+ * No Payments screen: the built-in payments are managed where the site is managed. Settings has a tab with
  * the choice the store asks of an app that sells (STORE-LISTING.md "Payments: the owner picks the provider").
  */
 
@@ -49,32 +49,31 @@ async function open(path: string, {on = [], payments = PAYMENTS, abilities = ADM
 afterEach(() => vi.unstubAllGlobals());
 
 describe('how the site is paid', () => {
-  it('the old Payments address leads to the line on Settings', async () => {
-    expect((await open('/payments')).at).toBe('/settings#get-paid');
+  it('the old Payments address leads to the tab on Settings', async () => {
+    expect((await open('/payments')).at).toBe('/settings?tab=payments');
   });
 
-  it('Settings has no Payments screen, only a closed line with every choice the store asks for', async () => {
-    const {html} = await open('/settings');
+  it('Settings has no Payments screen, only a tab with every choice the store asks for', async () => {
+    const {html} = await open('/settings?tab=payments');
     expect(html).not.toContain('href="/dashboard/payments');
     expect(html).toContain('How you get paid');
-    expect(html).toMatch(/<details class="form-group">/);
     for (const name of ['Built-in payments', 'Ezypay', 'Stripe', 'PayPal']) expect(html, name).toContain(name);
     // Nothing to set up for the built-in ones: no keys, no webhook, no price list.
     for (const text of ['SECRET_KEY', 'Webhook address', 'New price']) expect(html, text).not.toContain(text);
   });
 
-  it('a link to it opens it', async () => {
-    expect((await open('/settings#get-paid')).html).toMatch(/<details class="form-group" open/);
+  it('the old link to that part of Settings opens its tab', async () => {
+    expect((await open('/settings#get-paid')).at).toBe('/settings?tab=payments');
   });
 
   it('the owner’s own provider shows its keys, its webhook address and its prices', async () => {
-    const {html} = await open('/settings', {payments: {...PAYMENTS, provider: 'stripe', providers: [own('ezypay', 'Ezypay'), own('stripe', 'Stripe', true), own('paypal', 'PayPal')]}});
+    const {html} = await open('/settings?tab=payments', {payments: {...PAYMENTS, provider: 'stripe', providers: [own('ezypay', 'Ezypay'), own('stripe', 'Stripe', true), own('paypal', 'PayPal')]}});
     for (const text of ['With your own Stripe account.', 'STRIPE_SECRET_KEY', 'payment-webhooks/stripe', 'Stripe prices', 'New price']) expect(html, text).toContain(text);
     expect(html).not.toContain('EZYPAY_SECRET_KEY');
   });
 
-  it('somebody who may not see payments has no such line; somebody with only that has it', async () => {
-    expect((await open('/settings', {abilities: {seeSetup: true}})).html).not.toContain('How you get paid');
+  it('somebody who may not see payments has no such tab; somebody with only that has it', async () => {
+    expect((await open('/settings?tab=payments', {abilities: {seeSetup: true}})).html).not.toContain('How you get paid');
     const {html} = await open('/settings', {abilities: {seePayments: true}});
     expect(html).toContain('How you get paid');
     expect(html).not.toContain('Nothing here for your role');

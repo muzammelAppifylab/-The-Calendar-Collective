@@ -6,7 +6,7 @@ import type {PrismaClient} from '../platform/db';
 /**
  * The site owner signs in through the platform, so their account has a placeholder address nothing can reach
  * (`owner-…@owner.invalid`) and, until they change it, the name "Site owner". When they host, their booking emails go
- * to the address they gave in Booking settings (`owner_email`), else to the business's contact address.
+ * to the address they gave in Settings (`owner_email`), else to the business's contact address.
  */
 const isPlaceholder = (email: string) => email.endsWith(`@${OWNER_EMAIL_DOMAIN}`);
 

@@ -18,8 +18,11 @@ import {
   providerReady,
 } from '../../platform/payment-providers';
 import type {Viewer} from '../../platform/types';
+import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
+import {askOwnerForPrice} from '../price-ask';
 import {isPaymentChoice, providerPriceOptions, readPick, webhookUrlOf} from '../payments/settings';
+import {overLimit, tooMany} from './bookings';
 
 /**
  * The API of Settings › How you get paid (docs/agent/payments-providers.md §1): how paid bookings are paid, and the picked
@@ -36,6 +39,8 @@ import {isPaymentChoice, providerPriceOptions, readPick, webhookUrlOf} from '../
  *                                                the idempotency key `price:<requestKey>`; PayPal's is kept
  *                                                here, its Orders API takes the amount), stored in this mode
  *   POST /site-api/payments/prices/:id/archive   stops selling it (a new amount is a new price)
+ *   POST /site-api/payments/price-request        {name, amount, currency, note?}: emails the site owner, who alone can
+ *                                                add a price to the built-in payments (whoever makes services)
  *   GET  /site-api/payments/selling              PUBLIC: what a booking page sells with: `{provider}` and, for
  *                                                an owner's provider, its prices on sale now (key, name, amount;
  *                                                what the page shows anyway). `platform`: no prices here, the
@@ -114,6 +119,22 @@ const priceBody = validator('json', (value, c) => {
   if (!REQUEST_KEY.test(requestKey)) fields.requestKey = 'Send the form again.';
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {key, name, currency: currency!, amountMinor, requestKey};
+});
+
+const NOTE_MAX = 500;
+const askBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const fields: Fields = {};
+  const name = typeof v.name === 'string' ? v.name.trim().replace(/\s+/g, ' ') : '';
+  const note = typeof v.note === 'string' ? v.note.replace(/\r\n?/g, '\n').trim() : '';
+  const currency = cleanCurrency(v.currency);
+  if (!name || name.length > 120) fields.name = 'Name the price in up to 120 characters.';
+  if (note.length > NOTE_MAX) fields.note = `Keep the note to ${NOTE_MAX} characters.`;
+  if (!currency) fields.currency = 'Choose a currency, like USD.';
+  const parsed = currency && typeof v.amount === 'string' ? parseAmount(v.amount, currency) : {error: 'Enter an amount like 50 or 49.50.'};
+  if ('error' in parsed && currency) fields.amount = parsed.error;
+  if (Object.keys(fields).length || 'error' in parsed) return c.json(invalid(fields), 422);
+  return {name, note, currency: currency!, amountMinor: parsed.minor};
 });
 
 const idOf = (c: Context) => {
@@ -201,6 +222,20 @@ export const providerAdminRoutes = new Hono()
     }
     await audit(db, {actorUserId: c.var.viewer.id, action: 'payments_price_created', target: ['provider_price', row.id], meta: {provider: pick, mode, key: row.key}});
     return c.json({price: priceOut(row)}, 201);
+  })
+
+  // An email the account can't aim: only to the owner's saved address, and counted with what staff write to clients.
+  .post('/price-request', askBody, withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const db = c.var.db;
+    const viewer = c.var.viewer;
+    // On the owner's own provider a price is made in Settings: a product in the dashboard would never show here.
+    if ((await readPick(db)) !== 'platform') return c.json(problem('own_provider', 'Prices are added in Settings, under Payments, by whoever manages payments.'), 409);
+    if (await overLimit(c, db, {kind: 'message', account: viewer.id!})) return tooMany(c);
+    const outcome = await askOwnerForPrice(db, {id: viewer.id!, name: viewer.name}, c.req.valid('json'));
+    if (outcome === 'no_email') return c.json(problem('no_email', 'The site owner has not saved an email address yet: ask them another way. They can add one in Settings, under Contact.'), 409);
+    if (outcome === 'not_sent') return c.json(problem('email_not_sent', 'The email could not be sent right now. Try again in a few minutes.'), 503);
+    await audit(db, {actorUserId: viewer.id, action: 'payments_price_asked', target: ['payments', 1]});
+    return c.json({ok: true});
   })
 
   .post('/prices/:id/archive', withViewer, requireAuth, requirePermission(PERMISSIONS.PAYMENTS_MANAGE), withDb, async c => {
