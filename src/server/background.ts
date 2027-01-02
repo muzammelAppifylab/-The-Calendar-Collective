@@ -11,6 +11,8 @@ import {purgeContactLeftovers, sendContactReminders} from './contact-reminders';
 import {runEffectsJob, scheduleNextRun} from './effects';
 import {purgeExports, runExportJob} from './exports';
 import {sendMonthly} from './monthly';
+import {recheckProviderCheckouts} from './payments/provider-checkout';
+import {tellOwedSales} from './owed-sales';
 import {pollCleanup} from './polls';
 import {sendUnfinished} from './unfinished';
 import {waitlistCleanup} from './waitlist';
@@ -32,7 +34,7 @@ import {purgeRoutingEntries} from './started';
  *                      keyed continuations, and one job for the minute the next row is due (no schedule); meetings, emails, the
  *                      automation emails that are due (src/server/automations.ts) and the webhook
  *                      deliveries that are due (src/server/webhooks/deliver.ts)
- *   booking-cleanup    (schedule, every 15 minutes) the outbox's next run asked for again, holds, the rate-limit ledger, confirmations to queue again, old notices,
+ *   booking-cleanup    (schedule, every 15 minutes) payments at the owner's own provider nobody told us about, the outbox's next run asked for again, holds, the rate-limit ledger, confirmations to queue again, old notices,
  *                      single-use links 30 days after they expire, webhook deliveries after 30 days, form answers after 90, the files
  *                      of CSV exports a day after they were made; staff's own reminders about contacts that are due;
  *                      automatic emails to contacts, the one about an unfinished booking, the monthly summary
@@ -65,6 +67,8 @@ export const background = defineBackground({
   'booking-reminders': data => runRetiredReminder(database(), data),
   'booking-cleanup': async () => {
     const db = database();
+    // Before unpaid holds are let go: one that was paid keeps its time.
+    await recheckProviderCheckouts(db).catch((error: Error) => console.warn(`[cleanup] recheckProviderCheckouts: ${error.message}`.slice(0, 200)));
     await runBookingCleanup(db);
     // CSV exports a day old: their files deleted (step 2.9).
     await purgeExports(db);
@@ -74,7 +78,7 @@ export const background = defineBackground({
     await sendContactReminders(db);
     await purgeContactLeftovers(db);
     // Each off until the owner (or the reader) turned it on; one that fails doesn't hold back the rest.
-    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, pollCleanup, waitlistCleanup, connectCleanup, eventCleanup, purgeRoutingEntries]) {
+    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, pollCleanup, waitlistCleanup, connectCleanup, eventCleanup, tellOwedSales, purgeRoutingEntries]) {
       await step(db).catch((error: Error) => console.warn(`[cleanup] ${step.name}: ${error.message}`.slice(0, 200)));
     }
   },

@@ -99,5 +99,16 @@ export async function sellingCatalogue(
   return {ok: true, provider: 'platform', mode: catalogue.data.mode, ready: catalogue.data.ready, prices};
 }
 
+/**
+ * Whether a payment made here now is a test, for the "Test mode" note. `selling` = `GET /site-api/payments/selling`.
+ * The owner's own account says so by its keys, whatever the built-in payments are in; null = not known, so say nothing.
+ */
+export async function sellingMode(requestUrl: string | URL, selling: {provider: string; mode: Mode | null} | null): Promise<Mode | null> {
+  if (!selling) return null;
+  if (selling.provider !== 'platform') return selling.mode;
+  const catalogue = await listPrices(requestUrl, {ttlSeconds: 60}).catch(() => null);
+  return catalogue?.ok ? catalogue.data.mode : null;
+}
+
 /** The webhook address the owner pastes at their provider. */
 export const webhookUrlOf = (origin: string, provider: Provider) => `${origin}/site-api/payment-webhooks/${provider}`;

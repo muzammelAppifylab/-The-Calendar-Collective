@@ -23,11 +23,11 @@ export function Selling() {
   const panel = tab === 'links' ? <PayLinksPanel canManage={canManage} /> : tab === 'coupons' ? <CouponsCard canManage={canManage} /> : <PackagesPanel canManage={canManage} />;
   return (
     <div className="app-page">
-      <PageHeader title={tabs.length === 1 ? tabs[0]!.label : 'Packages, coupons and links'} actions={abilities && !canManage ? <ReadOnlyBadge /> : undefined} />
+      <PageHeader title={tabs.length === 1 ? tabs[0]!.label : 'Selling'} actions={abilities && !canManage ? <ReadOnlyBadge /> : undefined} />
       {tabs.length === 1 ? (
         panel
       ) : (
-        <Tabs label="Packages, coupons and links" value={tab} onChange={next => void navigate({to: '/payments', search: {tab: next}, replace: true})} items={tabs.map(({value, label}) => ({value, label}))}>
+        <Tabs label="Selling" value={tab} onChange={next => void navigate({to: '/payments', search: {tab: next}, replace: true})} items={tabs.map(({value, label}) => ({value, label}))}>
           {panel}
         </Tabs>
       )}

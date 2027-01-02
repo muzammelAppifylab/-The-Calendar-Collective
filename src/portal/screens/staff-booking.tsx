@@ -317,7 +317,7 @@ export function NewBooking({open, onClose, person: from}: {open: boolean; onClos
             <Checkbox label={`Email the confirmation to ${person.email}`} description="The address on their client card. Turn it off to type another one." checked={onFile.email} onChange={email => setOnFile(now => ({...now, email}))} />
           )}
           {!onFile.email && (
-            <Field id="f-email" label="Client’s email" optional error={form.error('email')} hint="They get the confirmation and reminders here. Without one, tell them yourself.">
+            <Field id="f-email" label="Client’s email" optional error={form.error('email')} hint="They get the confirmation and reminders here. Without one, tell them yourself; they are not added to Clients.">
               <input {...form.field('email')} type="email" autoComplete="off" maxLength={L.email} />
             </Field>
           )}

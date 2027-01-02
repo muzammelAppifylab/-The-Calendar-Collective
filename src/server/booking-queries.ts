@@ -142,7 +142,7 @@ export const adminSelect = {
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
   locationKind: true,
   locationValue: true,
-  appointment: {select: {id: true, slug: true, title: true, tag: true, capacity: true, ...appointmentLocationSelect}},
+  appointment: {select: {id: true, slug: true, title: true, tag: true, capacity: true, notifyCancelled: true, notifyNoShow: true, ...appointmentLocationSelect}},
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
@@ -153,6 +153,7 @@ export const adminSelect = {
 
 export type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;
 
+/** Accounts by id. `needed` false = only the names are used. A reader who may not see addresses gets them masked by the caller: a skipped one would read as "no address". */
 export async function userEmails(db: PrismaClient, ids: Array<number | null>, needed: boolean): Promise<Map<number, {email: string; name: string}>> {
   const unique = [...new Set(ids.filter((id): id is number => typeof id === 'number'))];
   if (!unique.length) return new Map();

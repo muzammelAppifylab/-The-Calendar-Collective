@@ -26,6 +26,8 @@ export const emails = {
   'mail.hostCalls': 'Phone: the host calls you.',
   'mail.join': 'Join: {link}',
   'mail.joinEmail': 'Join: use the Join link in your confirmation email.',
+  'mail.joinHere': 'Join: open your booking with the link in this email.',
+  'mail.openBooking': 'Open your booking',
   'mail.joinLater': 'Join: online. The host will send the joining link before the start.',
 
   'mail.confirmed.subject': 'Confirmed: {title}',
@@ -55,7 +57,7 @@ export const emails = {
   'mail.cancelled.subject': 'Cancelled: {title}',
   'mail.cancelled': 'Your booking for {title} on {when} is cancelled.',
   'mail.cancelledByHost': 'Your booking for {title} on {when} is cancelled by the host.',
-  'mail.refund': 'Your payment will be refunded.',
+  'mail.refund': 'Your payment will be refunded. This can take a few days.',
   'mail.fileCancels': 'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
   'mail.tellGuests': "We don't email your guests: please let them know.",
   'mail.tellGuestsFile': "We don't email your guests: please let them know. Their calendar files now show this too.",

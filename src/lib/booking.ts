@@ -424,7 +424,7 @@ export interface PublicAppointment {
   capacity: number;
   bookingWindowDays: number;
   minNoticeMin: number;
-  /** Round robin: null (the host is picked when the time is booked); collective: the first of its hosts. */
+  /** Round robin: null (the host is picked when the time is booked); collective: all of its hosts, in one line. */
   host: {name: string} | null;
   assignment: Assignment;
   /** Collective, and the client says which of its hosts join; null = all of them. */
@@ -789,6 +789,9 @@ export interface HostPageAppointment {
   durationOptions: number[];
   locationKinds: LocationKind[];
   capacity: number;
+  /** Price keys of the payments catalogue, in order, and those of single lengths (prices.ts). */
+  priceKeys: string[];
+  lengthPrices: LengthPrice[];
   free: boolean;
 }
 
@@ -876,6 +879,8 @@ export interface BookingAdminRow {
   set?: {id: number; position: number} | null;
   /** The client was asked to choose a new time, and hasn't yet. */
   moveAsked: boolean;
+  /** The client is emailed when it is cancelled, or marked as a no-show: they have an address, and their service sends that email. */
+  tells: {cancelled: boolean; noShow: boolean};
 }
 
 /** A service staff may book for a client (`GET /site-api/bookings/admin/services`). */
@@ -991,6 +996,8 @@ export interface MyBooking {
   platformMeeting: boolean;
   host: string | null;
   refund: RefundState;
+  /** Not paid yet and still kept for them: the checkout they left (the built-in payments only). */
+  payPath: string | null;
 }
 
 /** A one-time price of the payments catalogue an appointment can be paid with (`GET /site-api/appointments/prices`). */
@@ -1324,12 +1331,24 @@ export interface BookingAttention {
   hostless: number;
   /** Requests that wait for a host's yes or no. */
   requests: number;
+  /** Payments for tickets, packages and links that have to go back; only for who manages payments. */
+  sales: OwedSale[];
+}
+
+/** So many payments for this event, package or link have to go back. */
+export interface OwedSale {
+  kind: 'EVENT' | 'LINK' | 'PACKAGE';
+  eventId: number | null;
+  title: string;
+  count: number;
 }
 
 /** What a host still has here, before their account is suspended (`GET /site-api/bookings/admin/leaving/:userId`). */
 export interface HostLeaving {
   /** Their upcoming bookings, counted to 100 at most, and the first few. */
   upcoming: number;
+  /** How many of them are requests nobody answered yet: those are approved once their service has another host. */
+  requests: number;
   next: {id: number; startsAt: string; name: string; title: string}[];
   /** The live one-host services that stop taking bookings without them. */
   services: {id: number; title: string}[];

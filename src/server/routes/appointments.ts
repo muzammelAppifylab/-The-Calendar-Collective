@@ -810,7 +810,7 @@ export function slotsOf(a: LiveAppointment, loaded: LoadedIntervals, range: {sta
 export const hasOwnPlace = (a: LiveAppointment, kind: LocationKind): boolean =>
   isPooled(a) && a.assignment !== 'COLLECTIVE' && a.pool.some(p => (p.ownPlaces as readonly LocationKind[]).includes(kind));
 
-/** Who the booking page names as the host: round robin none (picked per booking); collective its organizer. */
+/** Who the booking page names as the host: round robin none (picked per booking); collective everybody who will be there, its organizer first. */
 function hostOnPage(a: LiveAppointment): {name: string} | null {
   if (!isPooled(a)) {
     const own = hostNameFor(a.hostName);
@@ -824,8 +824,9 @@ function hostOnPage(a: LiveAppointment): {name: string} | null {
   }
   if (chooseOf(a)) return null;
   const organizer = organizerOf(a);
-  const name = hostNameFor(a.pool.find(p => p.userId === organizer)?.name);
-  return name ? {name} : null;
+  const pool = [...a.pool].sort((x, y) => Number(y.userId === organizer) - Number(x.userId === organizer));
+  const names = joinNames(pool.flatMap(p => hostNameFor(p.name) ?? []));
+  return names ? {name: names} : null;
 }
 
 /** The public view: never the meeting link, the host's id or the redirect. */
@@ -1241,7 +1242,7 @@ export function parsePool(raw: unknown, fields: Fields): NonNullable<Appointment
 export function poolProblems(assignment: Assignment, capacity: number, hosts: readonly {active: boolean; fixed?: boolean}[], hostsSent: boolean): Fields {
   const fields: Fields = {};
   if (assignment === 'SINGLE') {
-    if (hostsSent && hosts.length) fields.hosts = 'Only a service for a team has a pool of hosts.';
+    if (hostsSent && hosts.length) fields.hosts = 'Only a service with several hosts has a list of them.';
     return fields;
   }
   if (capacity !== 1) fields.capacity = 'A service with a team of hosts has one seat per time.';
@@ -1528,7 +1529,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   }
   if (need('assignment')) {
     const assignment = v.assignment ?? 'SINGLE';
-    if (!(ASSIGNMENTS as readonly unknown[]).includes(assignment)) fields.assignment = 'Choose one host, round robin or collective.';
+    if (!(ASSIGNMENTS as readonly unknown[]).includes(assignment)) fields.assignment = 'Choose who meets the client.';
     else input.assignment = assignment as Assignment;
   }
   if (need('rrMode')) {
@@ -1892,7 +1893,7 @@ async function checkPrices(db: PrismaClient, requestUrl: string, sent: {priceKey
   const unknown = (keys: readonly string[] = []) => keys.find(k => byKey.get(k)?.interval !== 'one_time');
   const fields: Fields = {};
   for (const [name, bad] of [['priceKeys', unknown(sent.priceKeys)], ['lengthPrices', unknown(lengths)]] as const) {
-    if (bad) fields[name] = `"${bad}" is not a one-time price in the catalogue.`;
+    if (bad) fields[name] = `The price “${bad}” is not for sale now. Choose another one.`;
   }
   return Object.keys(fields).length ? {fields} : null;
 }

@@ -3,14 +3,17 @@
 import {durationsText, type HostPageAppointment, locationIcon, locationsText} from '../../lib/booking';
 import type {Say} from '../../lib/i18n/translate';
 import {inLanguage} from '../../lib/own-texts';
+import {priceText, type ShownPrice} from '../../lib/prices';
 import Icon from '../home/Icon.astro';
 
 interface Props {
   title: string;
   items: HostPageAppointment[];
   t: Say;
+  /** The catalogue's prices by key: what a service costs is on its row (empty: "Paid"). */
+  prices?: ReadonlyMap<string, ShownPrice>;
 }
-const {title, items, t} = Astro.props;
+const {title, items, t, prices = new Map()} = Astro.props;
 const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && tag <= 6 ? `tag-${tag}` : null);
 ---
 
@@ -31,7 +34,7 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
               <span class="host-item-facts">
                 <span><Icon name="clock" size={14} /> {durationsText(a.durationOptions, t)}</span>
                 <span><Icon name={a.locationKinds.length === 1 ? locationIcon(a.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(a.locationKinds, t)}</span>
-                <span>{t(a.free ? 'price.free' : 'price.paid')}</span>
+                <span><Icon name="card" size={14} /> {priceText(a, a.durationOptions, prices, t)}</span>
               </span>
               {a.description && <span class="host-item-desc">{a.description}</span>}
             </a>

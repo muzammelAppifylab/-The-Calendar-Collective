@@ -85,7 +85,7 @@ function CouponDrawer({open, services, onClose}: {open: boolean; services: Coupo
             <Select {...form.field('minutes')} value={String(minutes)} options={lengths.map(n => ({value: String(n), label: durationText(n)}))} />
           </Field>
         )}
-        <Field id="f-priceKey" label="Price with the code" hint={<>Lower than the service’s own price. <AddPrice onLeave={onClose} /></>} error={form.error('priceKey')}>
+        <Field id="f-priceKey" label="Price with the code" hint={<>A price of its own, lower than the service’s. There is no percent off. <AddPrice onLeave={onClose} /></>} error={form.error('priceKey')}>
           <PriceSelect {...form.field('priceKey')} />
         </Field>
         <Field id="f-until" label="Last day" optional error={form.error('until')}>

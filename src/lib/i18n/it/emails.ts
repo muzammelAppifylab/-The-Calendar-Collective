@@ -23,6 +23,8 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'Telefono: la chiameremo noi.',
   'mail.join': 'Partecipa: {link}',
   'mail.joinEmail': 'Partecipa: usi il link per partecipare nell’e-mail di conferma.',
+  'mail.joinHere': 'Partecipa: apra la prenotazione con il link in questa e-mail.',
+  'mail.openBooking': 'Apri la prenotazione',
   'mail.joinLater': 'Partecipa: online. Riceverà il link per partecipare prima dell’inizio.',
 
   'mail.confirmed.subject': 'Confermata: {title}',
@@ -52,7 +54,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled.subject': 'Annullata: {title}',
   'mail.cancelled': 'La sua prenotazione per {title} di {when} è annullata.',
   'mail.cancelledByHost': 'Abbiamo dovuto annullare la sua prenotazione per {title} di {when}.',
-  'mail.refund': 'Il suo pagamento sarà rimborsato.',
+  'mail.refund': 'Il suo pagamento sarà rimborsato. Possono volerci alcuni giorni.',
   'mail.fileCancels': 'Se l’ha aggiunta al suo calendario, il file di calendario nell’e-mail di conferma ora la annulla.',
   'mail.tellGuests': 'Non scriviamo a chi viene con lei: avvisi lei queste persone, per favore.',
   'mail.tellGuestsFile': 'Non scriviamo a chi viene con lei: avvisi lei queste persone, per favore. I loro file di calendario mostrano già la modifica.',

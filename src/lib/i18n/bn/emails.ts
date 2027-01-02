@@ -23,6 +23,8 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'ফোন: আপনার {@host} আপনাকে কল করবেন।',
   'mail.join': 'যোগ দিন: {link}',
   'mail.joinEmail': 'যোগ দিন: নিশ্চিতকরণ ইমেইলের যোগ দেওয়ার লিংক ব্যবহার করুন।',
+  'mail.joinHere': 'যোগ দিন: এই ইমেইলের লিংক থেকে আপনার বুকিং খুলুন।',
+  'mail.openBooking': 'আপনার বুকিং খুলুন',
   'mail.joinLater': 'যোগ দিন: অনলাইনে। শুরুর আগে আপনার {@host} লিংক পাঠাবেন।',
 
   'mail.confirmed.subject': 'নিশ্চিত হয়েছে: {title}',
@@ -52,7 +54,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled.subject': 'বাতিল হয়েছে: {title}',
   'mail.cancelled': 'আপনার বুকিং বাতিল হয়েছে: {title}, {when}।',
   'mail.cancelledByHost': 'আপনার {@host} এই বুকিংটি বাতিল করেছেন: {title}, {when}।',
-  'mail.refund': 'আপনার টাকা ফেরত দেওয়া হবে।',
+  'mail.refund': 'আপনার টাকা ফেরত দেওয়া হবে। এতে কয়েক দিন লাগতে পারে।',
   'mail.fileCancels': 'বুকিংটি ক্যালেন্ডারে যোগ করে থাকলে, নিশ্চিতকরণ ইমেইলের ক্যালেন্ডার ফাইলটি এখন সেটি বাতিল করে দেয়।',
   'mail.tellGuests': 'আমরা আপনার {@guests}দের ইমেইল করি না: অনুগ্রহ করে তাঁদের জানিয়ে দিন।',
   'mail.tellGuestsFile': 'আমরা আপনার {@guests}দের ইমেইল করি না: অনুগ্রহ করে তাঁদের জানিয়ে দিন। তাঁদের ক্যালেন্ডার ফাইলেও এখন এই পরিবর্তন আছে।',

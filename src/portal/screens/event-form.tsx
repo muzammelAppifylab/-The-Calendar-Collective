@@ -4,6 +4,7 @@ import {useEffect, useRef, useState} from 'react';
 import {type AgendaInput, EVENT_LIMITS as L, type EventDetail, type EventInput, type KindInput, movedAlong, type PlaceKind, seatsText} from '../../lib/events';
 import {attemptKey, forgetAttempt} from '../../lib/idempotency';
 import {rules} from '../../lib/rules';
+import {AddPrice} from '../add-price';
 import {ApiError} from '../api';
 import {BannerPicker} from '../banner-picker';
 import {formatMoney} from '../booking-shared';
@@ -298,7 +299,13 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
                 {wrong.kinds}
               </p>
             )}
-            {prices.error && <p className="muted">The prices could not load, so only free tickets can be chosen now.</p>}
+            {prices.error ? (
+              <p className="muted">The prices could not load, so only free tickets can be chosen now.</p>
+            ) : (
+              <p className="field-hint">
+                <AddPrice onLeave={onClose} />
+              </p>
+            )}
             {kinds.length < L.kinds && (
               <div>
                 <Button size="sm" variant="secondary" icon="plus" onClick={() => setKinds(all => [...all, newKind()])}>

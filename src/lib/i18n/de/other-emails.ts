@@ -32,7 +32,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer.keep': 'Wir halten sie bis {until} für Sie frei, danach geht sie an die nächste Person. Öffnen Sie die Seite unten, um sie zu buchen oder die Warteliste zu verlassen.',
   'mail.offer.last': 'Das ist unser letztes Angebot: Danach nehmen wir Sie von der Warteliste. Auf der Buchungsseite können Sie sich wieder eintragen.',
   'mail.unfinished.subject': 'Buchung abschließen: {title}',
-  'mail.unfinished': 'Sie haben begonnen, {title} zu buchen, die Buchung aber nicht abgeschlossen. Ihre Angaben sind noch da: Wählen Sie eine Zeit, und der Termin ist gebucht.',
+  'mail.unfinished': 'Sie haben begonnen, {title} zu buchen, die Buchung aber nicht abgeschlossen. Ihr Name und Ihre E-Mail-Adresse sind schon eingetragen. Wählen Sie eine Zeit, um fortzufahren.',
   'mail.unfinished.once': 'Dies ist die einzige E-Mail dazu.',
   'mail.unfinished.open': 'Zeit wählen',
 
@@ -49,7 +49,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.off.subject': 'Ihr Ticket wurde storniert: {title}',
   'mail.ticket.off': 'Ihr Ticket für {title} am {when} wurde storniert.',
   'mail.ticket.refunded': 'Ihre Zahlung wurde erstattet.',
-  'mail.ticket.refund': 'Ihre Zahlung wird erstattet.',
+  'mail.ticket.refund': 'Ihre Zahlung wird erstattet. Das kann ein paar Tage dauern.',
   'mail.ticket.surprise': 'Wenn Sie das nicht erwartet haben, melden Sie sich bitte bei uns.',
   'mail.ticket.late.subject': 'Ihre Zahlung wird erstattet: {title}',
   'mail.ticket.late': 'Ihre Zahlung für {title} am {when} ist zu spät eingegangen. Daher konnten wir Ihnen leider kein Ticket geben.',
@@ -60,5 +60,5 @@ export const otherEmails: Same<typeof source> = {
   'mail.event.soon': '{title} findet bald statt. Wir freuen uns auf Sie.',
   'mail.event.off.subject': 'Abgesagt: {title}',
   'mail.event.off': 'Wir mussten {title} am {when} leider absagen. Das tut uns leid.',
-  'mail.event.refund': 'Wenn Sie Ihr Ticket bezahlt haben, wird Ihre Zahlung erstattet.',
+  'mail.event.refund': 'Wenn Sie Ihr Ticket bezahlt haben, wird Ihre Zahlung erstattet. Das kann ein paar Tage dauern.',
 };

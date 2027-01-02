@@ -79,6 +79,8 @@ describe.skipIf(!DATABASE_URL)('services back to back (integration, real Postgre
     expect((await edit(wash, {status: 'DRAFT'})).status).toBe(200);
     expect((await edit(colour, {approval: 'ALWAYS'})).status).toBe(200);
     expect(await seen()).toEqual([]);
+    // The form says why, as clients aren't offered it.
+    expect((await admin.get('/site-api/combos')).json.services).toMatchObject([{id: colour, asks: true, live: true, requireAccount: false}, {id: wash, asks: false, live: false}, {id: cut, asks: false, live: true}]);
 
     // Somebody else's services are nobody's business.
     const member = await signedIn(app, 'member@example.test', undefined, '203.0.113.9');

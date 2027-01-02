@@ -1,9 +1,24 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Link} from '@tanstack/react-router';
 
 import {NOTICE_LABELS, NOTICE_TOPICS, type NoticeChoices} from '../../lib/notice-choices';
 import {bookingApi} from '../booking-api';
-import {noticeChoicesQuery} from '../queries';
-import {Card, ErrorNote, LoadingBlock, Switch, useToast} from '../ui';
+import {bookingSettingsQuery, noticeChoicesQuery, ownerSettingsQuery} from '../queries';
+import {useMe} from '../shared';
+import {Card, ErrorNote, LoadingBlock, Notice, Switch, useToast} from '../ui';
+
+/** The owner signs in from the dashboard, so their account holds no address: until one is written down, nothing can reach them. */
+function NoAddress() {
+  const isOwner = Boolean(useMe().data?.viewer.platformOwner);
+  const own = useQuery({...ownerSettingsQuery, enabled: isOwner});
+  const site = useQuery({...bookingSettingsQuery, enabled: isOwner});
+  if (!own.data || !site.data || own.data.ownerEmail || site.data.settings.contactEmail) return null;
+  return (
+    <Notice tone="warning" title="There is no address to send these to yet">
+      Until you add yours, no booking, request or refund email reaches you. <Link to="/settings" search={{tab: 'general'}}>Add your email</Link>
+    </Notice>
+  );
+}
 
 /** Your account › Emails: what I want to hear of. Each switch applies at once. */
 export function EmailChoices() {
@@ -23,6 +38,7 @@ export function EmailChoices() {
       {choices && (
         <Card title="Emails about your bookings" description="These always reach you: a booking handed to you or to somebody else, a new address, phone number or joining link, and a refund that is owed.">
           <div className="form-stack">
+            <NoAddress />
             {([...NOTICE_TOPICS, 'monthly'] as const).filter(key => key !== 'lowRating' || ratings).map(key => (
               <Switch key={key} label={NOTICE_LABELS[key].title} description={NOTICE_LABELS[key].description} checked={choices[key]} pending={saving(key)} onChange={on => save.mutate({[key]: on})} />
             ))}

@@ -50,6 +50,7 @@ const tag = language.lang === 'en' ? undefined : t.tag;
 
 <Base site={site} viewer={viewer} title={t(state === 'booked' ? 'outcome.booked' : state === 'paid' ? 'outcome.thanks' : 'word.payment')} noindex theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} bare={!language.plain} language={language}>
   <PaymentOutcome
+    signedIn={viewer.state === 'user'}
     checkout={checkout}
     booking={booking}
     language={language}

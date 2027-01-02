@@ -7,6 +7,7 @@ import {
   type Interval,
   type Mode,
   type Provider,
+  PROVIDERS,
   providerMode,
   startEzypayCheckout,
   type StoredPrice,
@@ -25,7 +26,8 @@ import {capturePaypalOrder, createPaypalOrder, getPaypalOrder} from './paypal-or
  * page, and the webhook after its signature check): then the SAME settle as the built-in checkout
  * (`settleBookingPayment`: confirmed once, or `paid_slot_taken` + `needs_refund`), or, failed, the same as a
  * failed built-in checkout (`failPaidHold`: the time freed, a single-use link's use back). Fails closed: an
- * error, a timeout, another ref, amount or price never marks anything paid.
+ * error, a timeout, another ref, amount or price never marks anything paid. When neither came (the page closed, the
+ * webhook set up wrong), `recheckProviderCheckouts` asks again from the 15-minute cleanup.
  */
 
 /** The booking's `checkout_id` for a provider checkout: never mistaken for a built-in `pcs_…` one. */
@@ -166,7 +168,7 @@ export async function openAtProvider(
 type Read = {outcome: 'paid'; paymentId: string | null} | {outcome: 'failed'} | {outcome: 'refunded'} | {outcome: 'open'};
 
 /** What the provider says about this checkout now. Anything that doesn't match the stored row is `open` (never paid). */
-async function readFromProvider(row: ProviderCheckoutRow): Promise<Read> {
+async function readFromProvider(row: ProviderCheckoutRow, capture: boolean): Promise<Read> {
   const ref = String(row.id);
   if (!row.providerRef) return {outcome: 'open'};
   if (row.provider === 'stripe') {
@@ -188,7 +190,7 @@ async function readFromProvider(row: ProviderCheckoutRow): Promise<Read> {
   let res = await getPaypalOrder(row.providerRef);
   if (!res.ok || res.data.ref !== ref) return {outcome: 'open'};
   // Approved by the buyer: take the money now (one capture, whoever asks first).
-  if (res.data.status === 'approved') {
+  if (res.data.status === 'approved' && capture) {
     res = await capturePaypalOrder(row.providerRef, `capture:${row.id}`);
     if (!res.ok || res.data.ref !== ref) return {outcome: 'open'};
   }
@@ -203,10 +205,11 @@ async function readFromProvider(row: ProviderCheckoutRow): Promise<Read> {
  * The confirm: re-read from the provider, then settle. `paid`, `failed`, `refunded` or `open` (not yet, or
  * the provider couldn't be asked). Runs any number of times, from the thanks page and the webhook at once:
  * the booking is confirmed once. A checkout already settled is answered from the row (no provider call).
+ * `capture: false`: a PayPal order the buyer approved is left alone, its money not taken.
  */
-export async function confirmProviderCheckout(db: PrismaClient, row: ProviderCheckoutRow): Promise<'paid' | 'failed' | 'refunded' | 'open'> {
+export async function confirmProviderCheckout(db: PrismaClient, row: ProviderCheckoutRow, {capture = true}: {capture?: boolean} = {}): Promise<'paid' | 'failed' | 'refunded' | 'open'> {
   if (row.status !== 'open') return row.status as 'paid' | 'failed' | 'refunded';
-  const read = await readFromProvider(row);
+  const read = await readFromProvider(row, capture);
   if (read.outcome === 'paid') {
     if (row.bookingId !== null) await settleBookingPayment(db, row.bookingId, bookingCheckoutId(row.id));
     else await settleSale(db, {checkoutId: bookingCheckoutId(row.id), saleId: row.saleId, amountMinor: dueOf(row), currency: row.price.currency});
@@ -247,4 +250,67 @@ export async function recordProviderRefund(db: PrismaClient, id: number, provide
   if (provider === 'ezypay') return;
   await markBookingRefunded(db, bookingCheckoutId(id));
   await refundSale(db, {checkoutId: bookingCheckoutId(id)});
+}
+
+const MINUTE = 60_000;
+/** Checkouts asked about in one run, and at the same moment. */
+const RECHECK_MAX = 12;
+const RECHECK_AT_ONCE = 4;
+const recheckSelect = {
+  ...checkoutSelect,
+  booking: {select: {status: true, holdExpiresAt: true}},
+  sale: {select: {status: true, eventSignup: {select: {quantity: true, status: true, holdExpiresAt: true}}}},
+} as const;
+
+/**
+ * Asks the provider about checkouts that are still open, from the 15-minute cleanup: the buyer paid and closed the
+ * page, and the webhook never came (a wrong address or secret). Without it that money has no booking and nobody knows.
+ * The same confirm as the thanks page. Small on purpose: a few a run, the ones never asked about first, then each at most
+ * every 2 hours for 3 days. PayPal takes the money only when we say so: never here once what it pays for is no longer held.
+ */
+export async function recheckProviderCheckouts(db: PrismaClient): Promise<void> {
+  const usable = PROVIDERS.flatMap(provider => {
+    const mode = providerMode(provider);
+    return mode ? [{provider, mode}] : [];
+  });
+  if (!usable.length) return;
+  const now = Date.now();
+  const ago = (minutes: number) => new Date(now - minutes * MINUTE);
+  const open = {status: 'open', providerRef: {not: null}, OR: usable};
+  const fresh = await db.providerCheckout.findMany({
+    where: {...open, createdAt: {gt: ago(60), lt: ago(3)}},
+    select: recheckSelect,
+    orderBy: {updatedAt: 'asc'},
+    take: RECHECK_MAX,
+  });
+  const older =
+    fresh.length < RECHECK_MAX
+      ? await db.providerCheckout.findMany({
+          where: {...open, createdAt: {gt: ago(3 * 24 * 60), lte: ago(60)}, updatedAt: {lt: ago(120)}},
+          select: recheckSelect,
+          orderBy: {updatedAt: 'asc'},
+          take: RECHECK_MAX - fresh.length,
+        })
+      : [];
+  const rows = [...fresh, ...older];
+  // Its turn is over, whatever the provider answers: one that keeps failing never holds the others back.
+  if (rows.length) await db.providerCheckout.updateMany({where: {id: {in: rows.map(r => r.id)}, status: 'open'}, data: {updatedAt: new Date(now)}});
+  const held = (until: Date | null | undefined) => Boolean(until && until.getTime() > Date.now());
+  for (let i = 0; i < rows.length; i += RECHECK_AT_ONCE) {
+    await Promise.all(
+      rows.slice(i, i + RECHECK_AT_ONCE).map(async row => {
+        const ticket = row.sale?.eventSignup;
+        const capture = row.booking
+          ? row.booking.status === 'PENDING_PAYMENT' && held(row.booking.holdExpiresAt)
+          : row.sale?.status === 'OPEN' && (!ticket || (ticket.status === 'HELD' && held(ticket.holdExpiresAt)));
+        try {
+          const outcome = await confirmProviderCheckout(db, row, {capture});
+          // Said out loud: the webhook should have told us long before.
+          if (outcome === 'paid') console.warn(`[provider-checkout] ${row.provider} ${row.id}: paid, found by asking again; check its webhook`);
+        } catch (error) {
+          console.error(`[provider-checkout] ask again ${row.id}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300));
+        }
+      })
+    );
+  }
 }

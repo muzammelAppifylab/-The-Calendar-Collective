@@ -36,6 +36,8 @@ export function Tabs<V extends string>({
   const id = useId();
   const index = Math.max(0, items.findIndex(item => item.value === value));
   const {refs, onKeyDown} = useRovingKeys(items.length, index, i => onChange(items[i]!.value));
+  // One view is no choice: a bar with a single tab is only something more to read.
+  if (items.length < 2) return <>{children}</>;
   return (
     <div className="tabs">
       <div className="tab-list" role="tablist" aria-label={label} onKeyDown={onKeyDown}>

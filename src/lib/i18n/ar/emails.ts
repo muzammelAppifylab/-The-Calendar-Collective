@@ -30,6 +30,8 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'الهاتف: سيتصل بك {@host}.',
   'mail.join': 'الانضمام: {link}',
   'mail.joinEmail': 'الانضمام: استخدم رابط الانضمام في رسالة التأكيد.',
+  'mail.joinHere': 'الانضمام: افتح حجزك من الرابط في هذه الرسالة.',
+  'mail.openBooking': 'افتح حجزك',
   'mail.joinLater': 'الانضمام: عبر الإنترنت. سيرسل {@host} رابط الانضمام قبل البداية.',
 
   'mail.confirmed.subject': 'تم التأكيد: {title}',
@@ -59,7 +61,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled.subject': 'تم الإلغاء: {title}',
   'mail.cancelled': 'أُلغي حجزك: {title} ({when}).',
   'mail.cancelledByHost': 'ألغى {@host} حجزك: {title} ({when}).',
-  'mail.refund': 'سيُردّ إليك المبلغ الذي دفعته.',
+  'mail.refund': 'سيُردّ إليك المبلغ الذي دفعته. قد يستغرق ذلك بضعة أيام.',
   'mail.fileCancels': 'إذا أضفته إلى تقويمك، فإن ملف التقويم في رسالة التأكيد يلغيه الآن.',
   'mail.tellGuests': 'لا نراسل {@guests}: يُرجى إبلاغهم.',
   'mail.tellGuestsFile': 'لا نراسل {@guests}: يُرجى إبلاغهم. ملفات التقويم الخاصة بهم محدّثة الآن أيضًا.',

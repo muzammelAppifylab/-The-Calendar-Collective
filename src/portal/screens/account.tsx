@@ -1,5 +1,5 @@
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useNavigate, useSearch} from '@tanstack/react-router';
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Link, useNavigate, useSearch} from '@tanstack/react-router';
 import {useState} from 'react';
 
 import {matchCheck, passwordChecks} from '../../lib/password-checks';
@@ -7,13 +7,14 @@ import {AUTH_RULES, rules} from '../../lib/rules';
 import type {Viewer} from '../../lib/types';
 import {backendOnly} from '../../platform/backend-only';
 import {api, ApiError, read} from '../api';
-import {type DeviceSession, noticeChoicesQuery, sessionsQuery, twoFactorQuery} from '../queries';
+import {type DeviceSession, myBookingsQuery, noticeChoicesQuery, sessionsQuery, twoFactorQuery} from '../queries';
 import {ago, useMe} from '../shared';
 import {EmailChoices} from './account-emails';
 import {
   Avatar,
   Badge,
   Button,
+  buttonClass,
   Card,
   ErrorNote,
   Field,
@@ -35,7 +36,7 @@ const TABS = [
   {value: 'security', label: 'Security'},
   {value: 'devices', label: 'Devices'},
   {value: 'emails', label: 'Emails'},
-  {value: 'danger', label: 'Danger zone'},
+  {value: 'danger', label: 'Delete account'},
 ] as const;
 type TabKey = (typeof TABS)[number]['value'];
 
@@ -135,7 +136,7 @@ function ProfileSection({viewer}: {viewer: Viewer}) {
   });
   const shownName = viewer.name || viewer.email || 'You';
   return (
-    <Card title="Profile" description="How your name shows to the people who run this site, and to clients you meet.">
+    <Card title="Profile" description="How your name shows on this site and in emails.">
       <div className="account-who">
         <Avatar name={shownName} size="lg" />
         <div className="account-who-text">
@@ -611,12 +612,25 @@ function DeleteSection() {
     onSuccess: () => window.location.assign(backendOnly ? '/account/login/' : '/'),
     onError: err => err instanceof ApiError && form.setServerErrors(err.fields),
   });
+  const coming = useInfiniteQuery(myBookingsQuery('upcoming')).data?.pages[0]?.items.length ?? 0;
   return (
     <Card tone="danger" title="Delete your account" description="This removes your account and signs you out everywhere. It can't be undone.">
       <form
         className="form-stack"
         noValidate
         onSubmit={form.submit(values => remove.mutate({password: values.password, confirm: values.confirm.trim()}))}>
+        {coming > 0 && (
+          <Notice
+            tone="warning"
+            title="You still have something booked"
+            action={
+              <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/my-bookings">
+                Your bookings
+              </Link>
+            }>
+            Deleting your account doesn’t cancel it, and nobody can email you about it any more. Cancel what you won’t come to first.
+          </Notice>
+        )}
         {needsPassword && (
           <Field id="f-password" label="Current password" error={form.error('password')}>
             <PasswordInput {...form.field('password')} autoComplete="current-password" />

@@ -8,6 +8,7 @@ import {parseAmount} from '../platform/payment-providers/money';
 import {ApiError} from './api';
 import {bookingApi} from './booking-api';
 import {paymentsQuery, pricesQuery} from './queries';
+import {copyText} from './booking-shared';
 import {useMe} from './shared';
 import {Button, Drawer, ErrorNote, Field, useForm, useToast} from './ui';
 
@@ -31,6 +32,13 @@ function AskForPrice({currency, onClose}: {currency: string; onClose: () => void
     },
     onError: error => error instanceof ApiError && form.setServerErrors(error.fields),
   });
+  /** The email could not go: the same words, to send them another way. */
+  const copy = async () => {
+    const {name, amount, currency: code, note} = form.values;
+    const done = await copyText([`Please add a price to our booking site: ${name.trim()}, ${amount.trim()} ${code.trim().toUpperCase()}.`, note.trim(), 'In the dashboard where you manage the site: Payments, then Products, then Add product, and choose One-time.'].filter(Boolean).join('\n'));
+    if (done) toast.success('Copied. Paste it in a message to the owner.');
+    else toast.danger('Copy did not work.');
+  };
   const submit = form.submit(values => {
     const parsed = parseAmount(values.amount, values.currency.trim().toUpperCase());
     if ('error' in parsed) return form.setServerErrors({amount: parsed.error});
@@ -42,7 +50,7 @@ function AskForPrice({currency, onClose}: {currency: string; onClose: () => void
       onClose={onClose}
       dismissible={!ask.isPending}
       title="Ask the owner for a price"
-      description="Only the site owner can add a price. They get an email with this, and where to add it."
+      description="Only the site owner can add or change a price. They get an email with this, and where to do it."
       onSubmit={event => {
         // React passes it on to the form this was opened from.
         event.stopPropagation();
@@ -68,10 +76,19 @@ function AskForPrice({currency, onClose}: {currency: string; onClose: () => void
         <Field id="f-currency" label="Currency" hint="Three letters, like USD, EUR or GBP." error={form.error('currency')}>
           <input {...form.field('currency')} maxLength={3} autoComplete="off" />
         </Field>
-        <Field id="f-note" label="Note" optional error={form.error('note')}>
+        <Field id="f-note" label="Note" optional hint="Changing a price? Say which one this is instead of." error={form.error('note')}>
           <textarea {...form.field('note')} rows={3} maxLength={500} />
         </Field>
-        {ask.error && !(ask.error instanceof ApiError && Object.keys(ask.error.fields).length) && <ErrorNote error={ask.error} />}
+        {ask.error && !(ask.error instanceof ApiError && Object.keys(ask.error.fields).length) && (
+          <>
+            <ErrorNote error={ask.error} />
+            <div>
+              <Button size="sm" variant="secondary" icon="copy" onClick={() => void copy()}>
+                Copy the request
+              </Button>
+            </div>
+          </>
+        )}
       </div>
     </Drawer>
   );
@@ -100,14 +117,18 @@ export function AddPrice({onLeave}: {onLeave?: () => void}) {
     );
   }
   if (me?.viewer.platformOwner) {
-    return <>To add a price, open the dashboard where you manage this site: Payments, then Products, then Add product, and choose One-time. Come back here and it is in the list.</>;
+    return prices && !prices.ready && !prices.prices.length ? (
+      <>To charge for this, open the dashboard where you manage this site and set up Payments first. Then add a price there: Products, then Add product, and choose One-time. Come back here and it is in the list.</>
+    ) : (
+      <>To add a price, open the dashboard where you manage this site: Payments, then Products, then Add product, and choose One-time. Come back here and it is in the list.{prices?.prices.length ? ' A price never changes its amount: add the new one, pick it here, then archive the old one there.' : ''}</>
+    );
   }
   return (
     <>
-      Only the site owner can add a price.{' '}
+      Only the site owner can add or change a price.{' '}
       {(abilities?.manageAppointments || abilities?.manageOwnAppointments) && (
         <Button variant="link" size="sm" onClick={() => setAsking(true)}>
-          Ask the owner for one
+          Ask the owner
         </Button>
       )}
       {/* Outside the form it was opened from: a form can't hold another. */}

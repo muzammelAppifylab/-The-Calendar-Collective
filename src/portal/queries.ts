@@ -62,15 +62,18 @@ export const firstAuditQuery = queryOptions({
   queryFn: () => read<AuditPage>(api.activity.$get({query: {before: '', kind: '', period: '', who: '', work: '1'}})),
 });
 
+/** What the People screen opens on. */
+export const STAFF_FILTER = {find: '', status: '' as const, staff: true};
+
 /** `/dashboard/users`: every account, newest first, by part of a name (or, for the owner, a whole address) and status. */
-export const usersQuery = (filter: {find: string; status: string}) =>
+export const usersQuery = (filter: {find: string; status: string; staff?: boolean}) =>
   infiniteQueryOptions({
     queryKey: ['users', filter],
     initialPageParam: undefined as string | undefined,
     queryFn: ({pageParam}) =>
       read<UsersPage>(
-        filter.find && !filter.find.includes('@')
-          ? api.people.$get({query: {before: String(pageParam ?? ''), name: filter.find, status: filter.status}})
+        (filter.find || filter.staff) && !filter.find.includes('@')
+          ? api.people.$get({query: {before: String(pageParam ?? ''), name: filter.find, status: filter.status, staff: filter.staff ? '1' : ''}})
           : api.admin.users.$get({query: {before: pageParam ?? '', email: filter.find, status: filter.status}})
       ),
     getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
@@ -186,7 +189,7 @@ export const defaultBookingFilter = (): BookingFilter => ({
 /**
  * The Bookings screen's view: a status tab, a date window and search. It maps onto the
  * API's filter (`when`, `status`, …) in ONE place, so the route's loader warms the same key.
- * "Any time" means the tab's own window: upcoming for Upcoming and Pending payment, before now
+ * "Any time" means the tab's own window: upcoming for Upcoming and Unpaid, before now
  * for Past, everything for Cancelled.
  */
 export type BookingTab = 'upcoming' | 'pending' | 'past' | 'cancelled';
@@ -204,7 +207,7 @@ export interface BookingView {
 }
 export const BOOKING_TABS: {value: BookingTab; label: string}[] = [
   {value: 'upcoming', label: 'Upcoming'},
-  {value: 'pending', label: 'Pending payment'},
+  {value: 'pending', label: 'Unpaid'},
   {value: 'past', label: 'Past'},
   {value: 'cancelled', label: 'Cancelled'},
 ];

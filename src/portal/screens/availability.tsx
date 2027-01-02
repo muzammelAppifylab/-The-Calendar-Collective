@@ -569,7 +569,11 @@ export function Availability() {
       header: 'Schedule',
       cell: s => (
         <span className="cell-title">
-          {s.name} {s.isDefault && <Badge tone="brand">Default</Badge>}
+          <button type="button" className="link-button" onClick={() => setScheduleDrawer(s.id)}>
+            {s.name}
+            <span className="visually-hidden">: {readOnly ? 'see the hours' : 'change the hours'}</span>
+          </button>{' '}
+          {s.isDefault && <Badge tone="brand">Default</Badge>}
         </span>
       ),
     },
@@ -665,7 +669,8 @@ export function Availability() {
           </>
         }
       />
-      {canPickHost && (
+      {/* Alone here: nobody else to choose. */}
+      {canPickHost && (hostOptions.length > 1 || hosts.error) && (
         <Card>
           <Field id="f-availability-host" label="Host" hint={hosts.error ? 'The list of people could not load; these are yours.' : undefined}>
             <Select

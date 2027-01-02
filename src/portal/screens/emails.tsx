@@ -47,7 +47,7 @@ export function Emails() {
     );
   return (
     <div className="app-page screen-emails">
-      <PageHeader title="Emails" description="Everything this site sends by email: who gets it, and when." />
+      <PageHeader title="Emails" description="The emails about bookings: who gets them, and when. Events, polls and payment links send their own." />
       {!items.length ? (
         <EmptyState icon="mail" title="Nothing here for your role">
           Ask whoever manages this site.

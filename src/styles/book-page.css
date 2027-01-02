@@ -773,7 +773,7 @@ body:has(.book-page) {
 
 /* The confirmation ticket: head (check, title, lede), a torn edge, the booking
    (appointment + price, date & time, host and place), a torn edge, then a
-   decorative barcode and add-to-calendar. The notches are cut in the page's
+   add-to-calendar. The notches are cut in the page's
    colour (.book-page sits on --surface). */
 .bk-pass {
   position: relative;
@@ -941,12 +941,6 @@ body:has(.book-page) {
   justify-items: center;
   gap: var(--space-4);
   padding: var(--space-5);
-}
-
-.bk-barcode {
-  width: min(100%, 250px);
-  height: 48px;
-  fill: var(--ink);
 }
 
 .bk-pass-add {
@@ -1676,8 +1670,12 @@ body:has(.book-page) {
 /* "How was your visit?": the page is centred, its form reads from the start. */
 .rate-form {
   max-width: 28rem;
-  margin: var(--space-5) auto 0;
+  margin: var(--space-5) auto;
   text-align: start;
+}
+
+.rate-form button[type='submit'] {
+  width: 100%;
 }
 
 .rate-form .field > label:not(.bk-choice) {

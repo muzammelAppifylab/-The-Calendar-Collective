@@ -32,7 +32,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer.keep': 'Ele está guardado para você até {until}. Abra a página abaixo para agendá-lo ou para sair da lista de espera. Depois disso, ele passa para a próxima pessoa.',
   'mail.offer.last': 'Esta é a nossa última oferta: depois disso, tiramos você da lista. Você pode entrar nela de novo na página de agendamento.',
   'mail.unfinished.subject': 'Quer concluir o agendamento de {title}?',
-  'mail.unfinished': 'Você começou a agendar {title}, mas não terminou. Seus dados continuam salvos: escolha um horário e o agendamento está feito.',
+  'mail.unfinished': 'Você começou a agendar {title}, mas não terminou. Seu nome e seu e-mail já estão preenchidos. Escolha um horário para continuar.',
   'mail.unfinished.once': 'Este é o único e-mail sobre isso.',
   'mail.unfinished.open': 'Escolher um horário',
 
@@ -49,7 +49,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.off.subject': 'Seu ingresso foi cancelado: {title}',
   'mail.ticket.off': 'Seu ingresso foi cancelado: {title}, {when}.',
   'mail.ticket.refunded': 'O valor que você pagou foi reembolsado.',
-  'mail.ticket.refund': 'O valor que você pagou será reembolsado.',
+  'mail.ticket.refund': 'O valor que você pagou será reembolsado. Isso pode levar alguns dias.',
   'mail.ticket.surprise': 'Se você não esperava por isso, fale conosco.',
   'mail.ticket.late.subject': 'Seu pagamento será reembolsado: {title}',
   'mail.ticket.late': 'Seu pagamento chegou tarde demais, por isso não conseguimos dar um ingresso a você: {title}, {when}.',
@@ -60,5 +60,5 @@ export const otherEmails: Same<typeof source> = {
   'mail.event.soon': '{title} está chegando. Esperamos você.',
   'mail.event.off.subject': 'Cancelado: {title}',
   'mail.event.off': 'Este evento foi cancelado: {title}, {when}. Sentimos muito.',
-  'mail.event.refund': 'Se você pagou pelo ingresso, o valor será reembolsado.',
+  'mail.event.refund': 'Se você pagou pelo ingresso, o valor será reembolsado. Isso pode levar alguns dias.',
 };

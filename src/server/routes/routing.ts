@@ -180,7 +180,7 @@ async function missingOf(tx: Prisma.TransactionClient, rules: readonly RoutingRu
     const key = i === rules.length - 1 ? 'last' : `rules.${i}`;
     if ((r.to === 'SERVICE' || r.to === 'HOST' || r.to === 'GROUP') && !have[r.to].includes(r.toId!)) return {[key]: 'What it leads to is gone. Choose another.'};
     if (r.tags.some(t => !(found?.tags ?? []).includes(t))) return {[key]: 'A skill or language is gone from the list. Choose again.'};
-    if (r.tags.length && !(found?.robins ?? []).includes(r.toId!)) return {[key]: 'Skills and languages only choose among the hosts of a round robin.'};
+    if (r.tags.length && !(found?.robins ?? []).includes(r.toId!)) return {[key]: 'Skills and languages only choose among the hosts of a service that goes to whoever is free next.'};
   }
   return null;
 }

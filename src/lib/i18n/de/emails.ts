@@ -23,6 +23,8 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'Telefon: Sie werden angerufen.',
   'mail.join': 'Teilnehmen: {link}',
   'mail.joinEmail': 'Teilnehmen: Nutzen Sie den Teilnahmelink in Ihrer Bestätigungs-E-Mail.',
+  'mail.joinHere': 'Teilnehmen: Öffnen Sie Ihre Buchung über den Link in dieser E-Mail.',
+  'mail.openBooking': 'Buchung öffnen',
   'mail.joinLater': 'Teilnehmen: online. Den Teilnahmelink erhalten Sie vor Beginn.',
 
   'mail.confirmed.subject': 'Bestätigt: {title}',
@@ -52,7 +54,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled.subject': 'Storniert: {title}',
   'mail.cancelled': 'Ihre Buchung für {title} am {when} ist storniert.',
   'mail.cancelledByHost': 'Wir mussten Ihre Buchung für {title} am {when} leider absagen.',
-  'mail.refund': 'Ihre Zahlung wird erstattet.',
+  'mail.refund': 'Ihre Zahlung wird erstattet. Das kann ein paar Tage dauern.',
   'mail.fileCancels': 'Falls Sie den Termin in Ihren Kalender eingetragen haben: Die Kalenderdatei in Ihrer Bestätigungs-E-Mail sagt ihn jetzt ab.',
   'mail.tellGuests': 'Wir schreiben Ihre {@guests} nicht an: Bitte geben Sie selbst Bescheid.',
   'mail.tellGuestsFile': 'Wir schreiben Ihre {@guests} nicht an: Bitte geben Sie selbst Bescheid. Deren Kalenderdateien sind bereits aktualisiert.',

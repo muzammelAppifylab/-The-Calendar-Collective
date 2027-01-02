@@ -1,4 +1,6 @@
-import {loadStripe, type Stripe, type StripeElementLocale, type StripeElements} from '@stripe/stripe-js';
+import type {Stripe, StripeElementLocale, StripeElements} from '@stripe/stripe-js';
+// `pure`: Stripe's script is asked for only once its form is the one to show; any other way to pay never loads it.
+import {loadStripe} from '@stripe/stripe-js/pure';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {ALREADY_PAID_CODE, type CheckoutError, type CheckoutResult, CheckoutSession, type CheckoutState, NOT_LOADED, type PaymentStep, TRIAL_USED_CODE, TRIAL_USED_MESSAGE} from '../../lib/checkout-session';

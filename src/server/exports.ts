@@ -275,7 +275,7 @@ async function* bookingBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
       take,
     });
     if (!rows.length) return;
-    const users = await userEmails(db, [...rows.map(b => b.userId), ...rows.flatMap(b => b.hosts.map(h => h.hostId))], full);
+    const users = await userEmails(db, [...rows.map(b => b.userId), ...rows.flatMap(b => b.hosts.map(h => h.hostId))], true);
     for (const b of rows) seen.add(b.appointment.id);
     yield rows.map(b => {
       const user = b.userId ? users.get(b.userId) : undefined;

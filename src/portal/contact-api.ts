@@ -39,6 +39,7 @@ type NewsText = {subject: string; body: string};
 export const contactApi = {
   add: (body: {firstName: string; lastName: string; email: string; phone: string; company: string}) => send<{id: string}>('POST', '', body),
   companies: (search: string) => get<{items: string[]}>(`/company-names?search=${encodeURIComponent(search)}`),
+  companyAt: (domain: string) => get<{items: string[]}>(`/company-names?domain=${encodeURIComponent(domain)}`),
   card: (id: string) => get<ContactCard>(`/${id}/card`),
   edit: (id: string, body: CardPatch) => send<Done>('PATCH', `/${id}/card`, body),
   favourite: (id: string, on: boolean) => send<Done>('PUT', `/${id}/favourite`, {on}),
@@ -70,6 +71,8 @@ export const contactApi = {
 export const contactSetupQuery = queryOptions({queryKey: ['contacts', 'setup'], queryFn: () => get<ContactSetup>('/setup')});
 /** Companies already saved, by part of their name. */
 export const companiesQuery = (search: string) => queryOptions({queryKey: ['contacts', 'companies', search], queryFn: () => contactApi.companies(search), enabled: search.length > 0, staleTime: 60_000, placeholderData: keepPreviousData});
+/** Where people with an address at this domain work, as far as their cards say. */
+export const companyAtQuery = (domain: string) => queryOptions({queryKey: ['contacts', 'companies', 'at', domain], queryFn: () => contactApi.companyAt(domain), enabled: domain.length > 0, staleTime: 60_000});
 /** Everything staff keep about one contact. */
 export const contactCardQuery = (id: string) => queryOptions({queryKey: ['contacts', 'card', id], queryFn: () => contactApi.card(id)});
 /** How many said yes to news emails, and the automatic ones. */

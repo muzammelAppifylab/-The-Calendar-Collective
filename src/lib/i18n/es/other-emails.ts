@@ -32,7 +32,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer.keep': 'Te la guardamos hasta el {until}. Abre la página de abajo para reservarla o para salir de la lista de espera. Después pasa a la siguiente persona.',
   'mail.offer.last': 'Es nuestra última oferta: después te quitamos de la lista. Puedes volver a apuntarte en la página de reservas.',
   'mail.unfinished.subject': '¿Terminas tu reserva de {title}?',
-  'mail.unfinished': 'Empezaste a reservar {title} pero no terminaste. Tus datos siguen ahí: elige una hora y queda reservado.',
+  'mail.unfinished': 'Empezaste a reservar {title} pero no terminaste. Tu nombre y tu correo ya están rellenados. Elige una hora para continuar.',
   'mail.unfinished.once': 'Este es el único correo sobre ello.',
   'mail.unfinished.open': 'Elegir una hora',
 
@@ -49,7 +49,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.off.subject': 'Tu entrada se ha cancelado: {title}',
   'mail.ticket.off': 'Tu entrada para {title}, {when}, se ha cancelado.',
   'mail.ticket.refunded': 'Te hemos devuelto lo que pagaste.',
-  'mail.ticket.refund': 'Te reembolsaremos lo que pagaste.',
+  'mail.ticket.refund': 'Te reembolsaremos lo que pagaste. Puede tardar unos días.',
   'mail.ticket.surprise': 'Si no lo esperabas, contáctanos.',
   'mail.ticket.late.subject': 'Te devolvemos el pago: {title}',
   'mail.ticket.late': 'Tu pago para {title}, {when}, llegó demasiado tarde, así que no pudimos darte una entrada.',
@@ -60,5 +60,5 @@ export const otherEmails: Same<typeof source> = {
   'mail.event.soon': 'Se acerca {title}. Te esperamos.',
   'mail.event.off.subject': 'Cancelado: {title}',
   'mail.event.off': '{title}, {when}, se ha cancelado. Lo sentimos.',
-  'mail.event.refund': 'Si pagaste tu entrada, te reembolsaremos lo que pagaste.',
+  'mail.event.refund': 'Si pagaste tu entrada, te reembolsaremos lo que pagaste. Puede tardar unos días.',
 };

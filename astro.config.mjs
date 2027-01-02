@@ -55,6 +55,9 @@ export default defineConfig({
   // the site's own (src/platform/auth), on cookies.
   session: false,
   redirects: {'/account': '/account/login/'},
+  // Styles are always files, never written into the page: after a click the browser still holds the FIRST page's
+  // Content-Security-Policy (below), so the next page's inline styles, hashed in its own, would be blocked.
+  build: {inlineStylesheets: 'never'},
   // No Markdown code blocks here; Shiki's inline styles would break the CSP.
   markdown: {syntaxHighlight: false},
   security: {

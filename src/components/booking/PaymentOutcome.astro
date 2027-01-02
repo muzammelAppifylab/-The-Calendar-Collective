@@ -25,10 +25,12 @@ interface Props {
   renewsOn?: string;
   /** Set when signing in could show a payment that was not found. */
   signInHref?: string;
+  /** Signed in: their list. A guest has none: they ask for their links by email. */
+  signedIn: boolean;
   language: PageLanguage;
 }
 
-const {checkout, booking, amount, renewsOn = '', signInHref, language} = Astro.props;
+const {checkout, booking, amount, renewsOn = '', signInHref, signedIn, language} = Astro.props;
 const {t, say} = language;
 const state = paymentState(checkout, booking);
 /** A one-off meeting is opened with its link, which this browser still has (`?link`). */
@@ -123,7 +125,7 @@ const reload = Astro.url.pathname + Astro.url.search;
                 <p class="bk-pass-note">
                   {t(booking.appointment.changes ? 'manage.change' : 'outcome.details')}{' '}
                   {booking.appointment.changes && change[0]}
-                  {booking.appointment.changes && <a href="/dashboard/my-bookings">{t('outcome.yours')}</a>}
+                  {booking.appointment.changes && <a href={signedIn ? '/dashboard/my-bookings' : '/book/manage/'}>{t('outcome.yours')}</a>}
                   {booking.appointment.changes && change[1]}
                 </p>
               </>

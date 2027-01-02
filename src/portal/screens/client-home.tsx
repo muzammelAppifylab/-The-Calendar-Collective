@@ -83,7 +83,11 @@ export function ClientHome({name}: {name: string | null}) {
                       ) : (
                         <BookingStatusBadge status={b.status} />
                       )}
-                      {(b.canMove || b.canCancel) && (
+                      {b.payPath ? (
+                        <a className={buttonClass({size: 'sm'})} href={b.payPath} aria-label={`Finish paying for ${b.appointment.title}`}>
+                          Finish paying
+                        </a>
+                      ) : (b.canMove || b.canCancel) && (
                         <Link className={buttonClass({variant: b.moveAsked ? 'primary' : 'secondary', size: 'sm'})} to="/my-bookings" aria-label={`${changeWords(b)}: ${b.appointment.title}`}>
                           {changeWords(b)}
                         </Link>

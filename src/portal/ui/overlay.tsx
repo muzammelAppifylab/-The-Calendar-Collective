@@ -310,8 +310,10 @@ export function ConfirmProvider({children}: {children: ReactNode}) {
 // ----------------------------------------------------------------- toast --
 
 type ToastTone = 'success' | 'info' | 'danger';
-type ToastItem = {id: number; tone: ToastTone; message: string};
-type Toaster = Record<ToastTone, (message: string) => void>;
+/** One thing to do next, right there in the message ("Copy link"): it stays longer, and goes once pressed. */
+export type ToastAction = {label: string; onSelect: () => void};
+type ToastItem = {id: number; tone: ToastTone; message: string; action?: ToastAction};
+type Toaster = Record<ToastTone, (message: string, action?: ToastAction) => void>;
 
 const ToastContext = createContext<Toaster | null>(null);
 
@@ -332,10 +334,10 @@ export function ToastProvider({children}: {children: ReactNode}) {
   const next = useRef(1);
   const dismiss = useCallback((id: number) => setItems(current => current.filter(item => item.id !== id)), []);
   const toaster = useMemo<Toaster>(() => {
-    const push = (tone: ToastTone) => (message: string) => {
+    const push = (tone: ToastTone) => (message: string, action?: ToastAction) => {
       const id = next.current++;
-      setItems(current => [...current.slice(-2), {id, tone, message}]);
-      window.setTimeout(() => dismiss(id), 5000);
+      setItems(current => [...current.slice(-2), {id, tone, message, action}]);
+      window.setTimeout(() => dismiss(id), action ? 12_000 : 5000);
     };
     return {success: push('success'), info: push('info'), danger: push('danger')};
   }, [dismiss]);
@@ -348,6 +350,17 @@ export function ToastProvider({children}: {children: ReactNode}) {
           <div key={item.id} className={`toast toast-${item.tone}`}>
             <Icon name={icons[item.tone]} size={18} />
             <span>{item.message}</span>
+            {item.action && (
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() => {
+                  item.action!.onSelect();
+                  dismiss(item.id);
+                }}>
+                {item.action.label}
+              </Button>
+            )}
             <IconButton icon="x" label="Dismiss" size="sm" onClick={() => dismiss(item.id)} />
           </div>
         ))}

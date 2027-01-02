@@ -21,6 +21,7 @@ import {PERMISSIONS} from '../permissions';
 import {readScope, requireReadOr} from '../read-access';
 import {isTimeZone} from '../slots';
 import {clearSitemap, durationsOf} from './appointments';
+import {type PriceRow, pricesIn} from '../listed-services';
 import {legacyLocation} from '../locations';
 import type {Prisma} from '../../generated/prisma/client';
 import {listTexts} from '../../lib/own-texts';
@@ -134,9 +135,8 @@ const profileOf = (host: {id: number; name: string}, row: {slug: string | null; 
 });
 
 type HostRow = {slug: string; name: string; bio: string; timezone: string; appointments: unknown};
-type ListedRow = Omit<HostPageAppointment, 'free' | 'tag' | 'durationOptions' | 'locationKinds'> & {
+type ListedRow = Omit<HostPageAppointment, 'free' | 'tag' | 'durationOptions' | 'locationKinds' | 'priceKeys' | 'lengthPrices'> & PriceRow & {
   tag: number | null;
-  paid: boolean;
   durationOptions: unknown;
   /** Its locations' kinds in order; null when it has none (saved between Migrate and Deploy): `legacy`. */
   locationKinds: string[] | null;
@@ -202,8 +202,8 @@ export const hostRoutes = new Hono()
               a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity",
               (SELECT array_agg(l."kind" ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
               a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl",
-              (EXISTS (SELECT 1 FROM "appointment_prices" p WHERE p."appointment_id" = a."id")
-                OR EXISTS (SELECT 1 FROM "appointment_length_prices" p WHERE p."appointment_id" = a."id")) AS "paid"
+              (SELECT array_agg(p."price_key"::text ORDER BY p."position") FROM "appointment_prices" p WHERE p."appointment_id" = a."id") AS "priceKeys",
+              (SELECT json_agg(json_build_object('minutes', p."duration_min", 'priceKey', p."price_key")) FROM "appointment_length_prices" p WHERE p."appointment_id" = a."id") AS "lengthPrices"
             FROM "appointments" a
             -- Theirs, and the round-robin and collective ones they are an active host of.
             WHERE a."id" IN (
@@ -239,7 +239,7 @@ export const hostRoutes = new Hono()
           ? a.locationKinds.filter(isLocationKind)
           : [legacyLocation({locationKind: a.legacyKind, locationText: null, meetingUrl: a.legacyUrl}).kind],
         capacity: a.capacity,
-        free: !a.paid,
+        ...pricesIn(a, durationsOf({durationMin: a.durationMin, durationOptions: a.durationOptions as Prisma.JsonValue})),
       })),
     };
     return c.json({host});

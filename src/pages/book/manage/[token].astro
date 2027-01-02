@@ -196,7 +196,6 @@ const withHost = cut(t('done.with', {host: SLOT}));
             <div class="bk-manage-head">
               <p class="t-label">{t(request ? 'manage.request' : 'manage.title')}</p>
               <span class="booking-status" data-status={status.key} data-status-badge>
-                <span class="booking-status-dot" aria-hidden="true"></span>
                 <Icon name={status.icon} size={14} class="booking-status-icon" />
                 <span data-status-text>{t(`status.${booking.status}`)}</span>
               </span>
@@ -368,7 +367,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
                         </button>
                       )}
                       {canCancel && (
-                        <button class="button danger small-button" type="button" data-cancel-open>
+                        <button class="button ghost danger-text small-button" type="button" data-cancel-open>
                           {t(request ? 'manage.takeBack' : 'manage.cancel')}
                         </button>
                       )}
@@ -386,15 +385,20 @@ const withHost = cut(t('done.with', {host: SLOT}));
                     </div>
                     <p class="field-error" data-cancel-error role="alert" hidden></p>
                     <div class="bk-actions">
-                      <button class="button danger" type="button" data-cancel-yes>
-                        {t(request ? 'manage.takeBackYes' : 'manage.cancelYes')}
-                      </button>
                       <button class="button ghost" type="button" data-cancel-no>
                         {t(request ? 'manage.takeBackNo' : 'manage.cancelNo')}
+                      </button>
+                      <button class="button danger" type="button" data-cancel-yes>
+                        {t(request ? 'manage.takeBackYes' : 'manage.cancelYes')}
                       </button>
                     </div>
                   </div>}
                   {foot && <p class="bk-details-foot" data-manage-policy>{foot}</p>}
+                  {booking.appointment.bookAgain && (
+                    <p data-book-again hidden>
+                      <a class="button small-button" href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>{t('manage.bookAgain')}</a>
+                    </p>
+                  )}
                 </>
               ) : booking.status === 'CONFIRMED' ? (
                 <p class="bk-details-foot">{foot}</p>
@@ -465,7 +469,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
 </Base>
 
 <script>
-  import {ticketParts, whenText} from '../../../lib/booking-picker';
+  import {mailTimeOf, ticketParts, whenText} from '../../../lib/booking-picker';
   import {openPicker} from '../../../lib/booking-picker-views';
   import type {BookingView, GuestLink, Slot} from '../../../lib/booking';
   import {languageHeader, t} from '../../../lib/i18n/page';
@@ -527,7 +531,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
     cancelOpen?.addEventListener('click', () => {
       if (!cancelBox) return;
       cancelBox.hidden = false;
-      cancelYes?.focus();
+      cancelNo?.focus();
     });
     cancelNo?.addEventListener('click', () => {
       if (cancelBox) cancelBox.hidden = true;
@@ -562,6 +566,8 @@ const withHost = cut(t('done.with', {host: SLOT}));
       }
       const refund = (data?.booking as BookingView | undefined)?.refund === 'owed' ? q('[data-refund-note]')?.textContent : null;
       say([t(root.dataset.request ? 'manage.takenBackDone' : 'manage.cancelDone'), refund].filter(Boolean).join(' '));
+      const again = q<HTMLElement>('[data-book-again]');
+      if (again) again.hidden = false;
       statusLine.tabIndex = -1;
       statusLine.focus();
     });
@@ -636,7 +642,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
       const booking = (data?.booking ?? null) as BookingView | null;
       if (booking) {
         const whenEl = q<HTMLElement>('[data-when]');
-        if (whenEl) whenEl.textContent = whenText(booking.startsAt, booking.endsAt, booking.timezone);
+        if (whenEl) whenEl.textContent = whenText(booking.startsAt, booking.endsAt, booking.timezone, mailTimeOf);
         const tzEl = q<HTMLElement>('[data-when-tz]');
         if (tzEl) tzEl.textContent = booking.timezone.replaceAll('_', ' ');
         // A team booking may have gone to somebody else with the new time.
@@ -644,7 +650,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
         if (hostEl) hostEl.textContent = booking.host ?? '';
         const hostRow = q<HTMLElement>('[data-host-row]');
         if (hostRow) hostRow.hidden = !booking.host;
-        const parts = ticketParts(booking.startsAt, booking.endsAt, booking.timezone);
+        const parts = ticketParts(booking.startsAt, booking.endsAt, booking.timezone, mailTimeOf);
         for (const [name, value] of Object.entries(parts)) {
           const node = q<HTMLElement>(`[data-ticket-${name}]`);
           if (node) node.textContent = value;

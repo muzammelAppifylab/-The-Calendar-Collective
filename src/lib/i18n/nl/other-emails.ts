@@ -32,7 +32,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer.keep': 'We houden die voor u vast tot {until}. Open de pagina hieronder om te boeken of om u af te melden voor de wachtlijst. Daarna gaat de tijd naar de volgende op de lijst.',
   'mail.offer.last': 'Dit is ons laatste aanbod: daarna halen we u van de lijst. Op de boekingspagina kunt u zich opnieuw aanmelden.',
   'mail.unfinished.subject': 'Uw boeking voor {title} afronden?',
-  'mail.unfinished': 'U bent begonnen met een boeking voor {title}, maar hebt die niet afgerond. Uw gegevens zijn er nog: kies een tijd en uw boeking is rond.',
+  'mail.unfinished': 'U bent begonnen met een boeking voor {title}, maar hebt die niet afgerond. Uw naam en e-mailadres zijn al ingevuld. Kies een tijd om verder te gaan.',
   'mail.unfinished.once': 'Dit is de enige e-mail hierover.',
   'mail.unfinished.open': 'Een tijd kiezen',
 
@@ -49,7 +49,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.off.subject': 'Uw ticket is geannuleerd: {title}',
   'mail.ticket.off': 'Uw ticket voor {title} op {when} is geannuleerd.',
   'mail.ticket.refunded': 'Wat u hebt betaald, is terugbetaald.',
-  'mail.ticket.refund': 'Wat u hebt betaald, krijgt u terug.',
+  'mail.ticket.refund': 'Wat u hebt betaald, krijgt u terug. Dit kan een paar dagen duren.',
   'mail.ticket.surprise': 'Had u dit niet verwacht? Neem dan contact met ons op.',
   'mail.ticket.late.subject': 'U krijgt uw betaling terug: {title}',
   'mail.ticket.late': 'Uw betaling voor {title} op {when} kwam te laat binnen, dus we konden u geen ticket geven.',
@@ -60,5 +60,5 @@ export const otherEmails: Same<typeof source> = {
   'mail.event.soon': '{title} is binnenkort. We zien u graag.',
   'mail.event.off.subject': 'Geannuleerd: {title}',
   'mail.event.off': '{title} op {when} is geannuleerd. Het spijt ons.',
-  'mail.event.refund': 'Als u voor uw ticket hebt betaald, krijgt u dat bedrag terug.',
+  'mail.event.refund': 'Als u voor uw ticket hebt betaald, krijgt u dat bedrag terug. Dit kan een paar dagen duren.',
 };

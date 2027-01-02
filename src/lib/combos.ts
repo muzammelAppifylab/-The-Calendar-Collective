@@ -21,6 +21,10 @@ export interface ComboChoice {
   durationMin: number;
   /** Not published yet: clients can't add it until it is. */
   live: boolean;
+  /** Waits for the host's answer (approval, or several offered times): clients can't add it. */
+  asks: boolean;
+  /** "Clients sign in to book": only with a service that has it the same. */
+  requireAccount: boolean;
 }
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

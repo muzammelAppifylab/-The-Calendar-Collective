@@ -57,14 +57,14 @@ export function useBulkAction() {
     onSettled: () => queryClient.invalidateQueries({queryKey: ['bookings']}),
   });
   const ask = (rows: BookingAdminRow[], action: BulkAction, onDone?: () => void) => {
-    const reachable = rows.filter(b => b.invitee.email).length;
-    const told = `${reachable === 0 ? 'Nobody has an email address, so nobody is told' : `${reachable} ${reachable === 1 ? 'person' : 'people'} can be told by email`}`;
+    const reachable = rows.filter(b => (action === 'cancel' ? b.tells.cancelled : action === 'no_show' ? b.tells.noShow : b.invitee.email)).length;
+    const told = `${reachable === rows.length ? (reachable === 1 ? 'They are told by email' : 'All of them are told by email') : reachable === 0 ? 'No email goes to them: tell them yourself' : `${reachable} of ${rows.length} are told by email: tell the others yourself`}`;
     let reason = '';
     let answer: BulkAnswer | null = null;
     const paid = action === 'cancel' && rows.some(b => refundNote(b));
     const text: Record<BulkAction, {title: string; body: string; label: string}> = {
-      cancel: {title: `Cancel ${many(rows.length)}?`, body: `${told}, if their service sends cancellation emails.${paid ? ' Whoever has paid is owed a refund: send it back the way they paid.' : ''}`, label: `Cancel ${many(rows.length)}`},
-      no_show: {title: `Mark ${many(rows.length)} as “didn’t come”?`, body: `${told}, if their service sends no-show emails.`, label: 'Mark them'},
+      cancel: {title: `Cancel ${many(rows.length)}?`, body: `${told}.${paid ? ' Whoever has paid is owed a refund: it goes back the way they paid.' : ''}`, label: `Cancel ${many(rows.length)}`},
+      no_show: {title: `Mark ${many(rows.length)} as “didn’t come”?`, body: `${told}.`, label: 'Mark them'},
       approve: {title: `Approve ${rows.length === 1 ? '1 request' : `${rows.length} requests`}?`, body: `They are booked. ${told}.`, label: 'Approve'},
       decline: {title: `Decline ${rows.length === 1 ? '1 request' : `${rows.length} requests`}?`, body: `Their times are free again. ${told}.`, label: 'Decline'},
     };
@@ -81,6 +81,7 @@ export function useBulkAction() {
           )}
         </>
       ),
+      cancelLabel: action === 'cancel' ? 'Keep them' : undefined,
       confirmLabel: text[action].label,
       pendingLabel: 'Working…',
       tone: action === 'approve' ? 'primary' : undefined,

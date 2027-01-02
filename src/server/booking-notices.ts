@@ -1,5 +1,4 @@
 import {Prisma} from '../generated/prisma/client';
-import {SiteKeyMissing} from '../platform/api';
 import {randomBytes, sha256Hex, toBase64Url} from '../platform/auth/encoding';
 import {DontRetry} from '../platform/background';
 import {config} from '../platform/config';
@@ -13,7 +12,7 @@ import {inLanguage, titleIn} from '../lib/own-texts';
 import {moneyLine} from './booking-money';
 import type {NoticeTopic} from '../lib/notice-choices';
 import {RATING_LIMITS} from '../lib/ratings';
-import {REFUND_HOW} from '../lib/sales';
+import {REFUND_ASK, REFUND_HOW} from '../lib/sales';
 import {bookingLanguage, type ClientLanguage, english} from './client-language';
 import {enqueueEffects, enqueueFrom} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
@@ -22,9 +21,10 @@ import {tellEmptySearches} from './empty-searches';
 import {calendarKey} from './google-calendar';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
 import {linkUsesBack} from './link-uses';
+import {skippedHere} from './no-site-key';
 import {wantsNotice} from './notice-choices';
 import {newsLinks} from './news-link';
-import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
+import {hostNameFor, joinNames, ownerAddress, withOwnerAddress} from './owner-address';
 import {releaseHosts} from './pool';
 import {tellLowRatings} from './ratings';
 import {sendSetNotice} from './set-notices';
@@ -58,7 +58,7 @@ export {whereLine};
  * id, the notice and the start (`booking-77-rescheduled-<ms>-invitee`), so a retry sends nothing new.
  * The manage link's token is made IN the confirmation (only its hash is stored) and leaves the server
  * only in that email; the calendar file (`/site-api/bookings/by-token/<token>/invite.ics`) and the join
- * page (`/b/<token>/join`) use the same token. Later emails can't carry it: they point back to it.
+ * page (`/b/<token>/join`) use the same token. A client's reminder carries it again (automations.ts); the others point back to it.
  *
  * Guests (step 2.5, `booking_guests`) are NEVER emailed: their addresses were typed by the visitor for
  * someone else, on a form anyone can open (`docs/agent/email.md` › Who you may email). Each guest gets a
@@ -185,7 +185,7 @@ export const siteLink = (path: string) => new URL(path, baseUrl()).href;
 
 /**
  * Sends one email. Throws to retry (busy, today's limit), `DontRetry` when a retry can't help (not set
- * up, paused, refused). Without a Site Key (a bare local checkout) it logs and counts as sent.
+ * up, paused, refused). Without a Site Key it logs and counts as sent, but not on the live site (no-site-key.ts).
  */
 export async function sendNotice(notice: Notice): Promise<void> {
   // The site owner hosts and hasn't given an address yet (owner-address.ts): nobody to send it to.
@@ -200,7 +200,8 @@ export async function sendNotice(notice: Notice): Promise<void> {
       to: notice.to,
       subject: notice.subject.slice(0, 150),
       text,
-      html: noticeHtml(body, links, link, notice.language?.t('mail.open'), notice.language?.lang),
+      // The button says where it goes: a client's own booking, else plain "Open".
+      html: noticeHtml(body, links, link, notice.path?.startsWith(managePath('').slice(0, -1)) ? (notice.language?.t('mail.openBooking') ?? 'Open your booking') : notice.language?.t('mail.open'), notice.language?.lang),
       ...(replyOf(notice.contact) ? {replyTo: replyOf(notice.contact)!} : {}),
       ...(notice.template
         ? {template: {ref: `${notice.template.ref}${notice.language && notice.language.lang !== SOURCE ? `-${notice.language.lang}` : ''}`, variables: Object.keys(notice.template.variables).map(name => ({name}))}, variables: filled(notice.template.variables)}
@@ -209,7 +210,7 @@ export async function sendNotice(notice: Notice): Promise<void> {
       idempotencyKey: notice.key,
     });
   } catch (error) {
-    if (error instanceof SiteKeyMissing) {
+    if (skippedHere(error)) {
       console.warn('[bookings] email not sent: no Site Key here');
       return;
     }
@@ -675,7 +676,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     const byHost = booking.cancelReason === 'host';
     // Paid for: the client is told their money comes back, the hosts that somebody must send it.
     const refund = booking.needsRefund ? [t('mail.refund')] : [];
-    const refundOwed = booking.needsRefund ? ['', `It was paid for, so a refund is owed. ${REFUND_HOW} Then mark it as refunded in your dashboard.`] : [];
+    const refundOwed = booking.needsRefund ? ['', booking.dueMinor === null ? `It was paid for, so a refund is owed. ${REFUND_ASK}` : 'They paid at the location, so a refund is owed: give it back the way they paid, then mark it as refunded in your dashboard.'] : [];
     // `notifyCancelled` is about the client: the hosts always hear that a time is free again.
     if (inviteeEmail && a.notifyCancelled) {
       notices.push(
@@ -718,10 +719,31 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             }
       );
     }
+    // A whole session called off is one email to its host, written with the first of its bookings.
+    const session = byHost && a.capacity > 1 ? await sessionOff(db, booking.id) : [];
+    const first = session.length < 2 || session[0]!.id === booking.id;
+    const owed = session.filter(s => s.needs_refund).length;
     // Handed over just before: the host who had it hasn't heard, and still expects it.
-    for (const [i, host] of [...hosts, ...(previousHost ? [previousHost] : [])].entries()) {
+    for (const [i, host] of first ? [...hosts, ...(previousHost ? [previousHost] : [])].entries() : []) {
       // A refund that is owed is told whatever they chose.
-      if (!booking.needsRefund && !host.wants('cancelled')) continue;
+      if (!booking.needsRefund && !owed && !host.wants('cancelled')) continue;
+      if (session.length > 1) {
+        const names = session.slice(0, 20).map(s => s.name || 'A client');
+        notices.push({
+          to: host.email,
+          key: hostKey(`${keyBase}-session-host`, i, host.id),
+          subject: 'Cancelled: {{event}}',
+          text: [
+            `{{event}} on {{when}} is cancelled for everybody, ${session.length} bookings:`,
+            `{{people}}${session.length > names.length ? ` and ${session.length - names.length} more` : ''}.`,
+            ...(reason ? ['', 'Reason: {{reason}}'] : []),
+            ...(owed ? ['', owed === 1 ? 'One of them paid, so a refund is owed. See it in your dashboard.' : `${owed} of them paid, so refunds are owed. See them in your dashboard.`] : []),
+          ].join('\n'),
+          path: '/dashboard/bookings',
+          template: {ref: 'booking-cancelled-session-host', variables: {people: names.join(', '), event: a.title, when: hostWhen, ...(reason ? {reason} : {})}},
+        });
+        continue;
+      }
       notices.push({
         to: host.email,
         key: hostKey(`${keyBase}-host`, i, host.id),
@@ -735,6 +757,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
         template: {ref: 'booking-cancelled-host', variables: {invitee_name: inviteeName, event: a.title, when: hostWhen, ...(reason ? {reason} : {})}},
       });
     }
+    if (booking.needsRefund && booking.dueMinor === null) notices.push(...(await ownerRefund(db, loaded, `${keyBase}-owner`, hostWhen)));
   } else if (kind === 'rescheduled') {
     if (inviteeEmail) {
       notices.push({
@@ -778,6 +801,13 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   await Promise.all(notices.slice(1).map(notice => bestEffort(notice, `${kind} notice ${booking.id}`)));
   if (kind === 'rescheduled' && (handedOver || booking.placeChanged)) await settleChanges(db, booking);
 }
+
+/** Everybody of the group session this booking was cancelled with, in one go by its host (the same `cancelled_at`), the first booking first. */
+const sessionOff = (db: PrismaClient, id: number) => db.$queryRaw<{id: number; name: string; needs_refund: boolean}[]>`
+  SELECT x."id", trim(concat_ws(' ', x."first_name", x."last_name")) AS name, x."needs_refund"
+  FROM "bookings" b JOIN "bookings" x ON x."appointment_id" = b."appointment_id" AND x."starts_at" = b."starts_at" AND x."cancelled_at" = b."cancelled_at"
+  WHERE b."id" = ${id} AND x."status" = 'CANCELLED' AND x."cancel_reason" = 'host'
+  ORDER BY x."id"`;
 
 /* ------------------------------ requests ------------------------------ */
 
@@ -845,7 +875,8 @@ async function sendRequestSent(db: PrismaClient, loaded: Loaded, at: {when: stri
           text: [
             `${inviteeName} asks for ${a.title} (${minutesOf(booking)} minutes).`,
             ...timesLines(booking, a.timezone, 'Times they offered:'),
-            whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, true),
+            // Its meeting is made when somebody says yes: nothing to start yet.
+            meetsOnPlatform(loaded) ? 'Where: online meeting.' : whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, true),
             '',
             `Approve or decline it in your dashboard.${answerBy ? ` Without an answer it is refused by itself on ${answerBy}.` : ''}`,
           ].join('\n'),
@@ -1215,6 +1246,25 @@ export async function sendMoveAsk(db: PrismaClient, bookingId: number, from: str
 }
 
 /**
+ * Only the site owner can send back what was paid online, so they hear of it too, at the address saved for
+ * their emails; not when it is a host's, who already got one, nor when there is none (the dashboard still says it is owed).
+ */
+async function ownerRefund(db: PrismaClient, loaded: Loaded, key: string, hostWhen: string): Promise<Notice[]> {
+  const to = await ownerAddress(db);
+  if (!to || loaded.hosts.some(host => host.email.toLowerCase() === to.toLowerCase())) return [];
+  return [
+    {
+      to,
+      subject: 'Refund owed: {{event}}',
+      key,
+      text: ['{{invitee_name}} paid for {{event}} on {{when}}, and it is cancelled.', '', REFUND_HOW].join('\n'),
+      path: '/dashboard/bookings',
+      template: {ref: 'refund-owed-owner', variables: {invitee_name: loaded.inviteeName, event: loaded.booking.appointment.title, when: hostWhen}},
+    },
+  ];
+}
+
+/**
  * A paid booking that couldn't be confirmed (`paid_slot_taken`, `needs_refund`): the invitee learns the
  * time was taken and that the payment will be refunded; each host learns a refund is owed. Once: the
  * invitee's email marks `refund:<start>`, and every email's key is fixed by the booking.
@@ -1248,8 +1298,10 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
     );
   }
   await db.booking.update({where: {id: booking.id}, data: {lastNotice: mark}, select: {id: true}});
-  await Promise.all(
-    hosts.map((host, i) =>
+  const owner = await ownerRefund(db, loaded, `${keyBase}-owner`, at.hostWhen);
+  await Promise.all([
+    ...owner.map(notice => bestEffort(notice, `refund notice ${booking.id}`)),
+    ...hosts.map((host, i) =>
       bestEffort(
         {
           to: host.email,
@@ -1257,14 +1309,14 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
           key: hostKey(`${keyBase}-host`, i, host.id),
           text: [
             `${inviteeName} paid for ${a.title} on ${at.hostWhen} after their hold ran out, and the time was taken by then.`,
-            `The booking is cancelled, and a refund is owed. ${REFUND_HOW}`,
+            `The booking is cancelled, and a refund is owed. ${REFUND_ASK}`,
           ].join('\n'),
           path: '/dashboard/bookings',
         },
         `refund notice ${booking.id}`
       )
-    )
-  );
+    ),
+  ]);
 }
 
 /* ------------------------- the link, sent again ------------------------- */
@@ -1273,20 +1325,24 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
 const LINK_TRIES = 30;
 
 /**
- * The manage token of a confirmation that already went, so the link in it keeps working: only its hash is
- * stored, but it is made from the booking and the version it was confirmed at, so it is found again by trying
- * the versions. One that can't be found (the site's secret changed, a local run) is replaced: the new link
- * works, the old one stops. Null when the booking changed meanwhile.
+ * The manage token of a confirmation that already went: only its hash is stored, but it is made from the booking and the
+ * version it was confirmed at, so it is found again by trying the versions. Null: it can't be (the site's secret changed, a
+ * local run, no confirmation yet). Changes nothing.
  */
-export async function manageLinkToken(db: PrismaClient, booking: {id: number; version: number; manageTokenHash: string | null}): Promise<string | null> {
-  if (booking.manageTokenHash) {
-    for (let v = booking.version; v >= 1 && v > booking.version - LINK_TRIES; v--) {
-      const {token, hash} = await confirmationManageToken(booking.id, v);
-      if (hash === booking.manageTokenHash) return token;
-    }
-    const requested = await requestToken(booking.id);
-    if (requested.hash === booking.manageTokenHash) return requested.token;
+export async function sentLinkToken(booking: {id: number; version: number; manageTokenHash: string | null}): Promise<string | null> {
+  if (!booking.manageTokenHash || !config.jwtSecret) return null;
+  for (let v = booking.version; v >= 1 && v > booking.version - LINK_TRIES; v--) {
+    const {token, hash} = await confirmationManageToken(booking.id, v);
+    if (hash === booking.manageTokenHash) return token;
   }
+  const requested = await requestToken(booking.id);
+  return requested.hash === booking.manageTokenHash ? requested.token : null;
+}
+
+/** The same, so the link in it keeps working; one that can't be found is replaced: the new link works, the old one stops. Null when the booking changed meanwhile. */
+export async function manageLinkToken(db: PrismaClient, booking: {id: number; version: number; manageTokenHash: string | null}): Promise<string | null> {
+  const sent = await sentLinkToken(booking);
+  if (sent) return sent;
   const {token, hash} = await confirmationManageToken(booking.id, booking.version);
   const {count} = await db.booking.updateMany({where: {id: booking.id, status: 'CONFIRMED', manageTokenHash: booking.manageTokenHash}, data: {manageTokenHash: hash}});
   return count ? token : null;

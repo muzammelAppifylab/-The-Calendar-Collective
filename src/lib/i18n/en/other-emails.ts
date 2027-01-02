@@ -38,7 +38,7 @@ export const otherEmails = {
   'mail.offer.keep': 'We keep it for you until {until}. Open the page below to book it, or to leave the waiting list. After that it goes to the next person.',
   'mail.offer.last': 'This is our last offer: after this we take you off the list. You can join it again on the booking page.',
   'mail.unfinished.subject': 'Finish booking {title}?',
-  'mail.unfinished': 'You started to book {title} but didn’t finish. Your details are still there: choose a time and it is booked.',
+  'mail.unfinished': 'You started to book {title} but didn’t finish. Your name and email are still filled in. Choose a time to go on.',
   'mail.unfinished.once': 'This is the only email about it.',
   'mail.unfinished.open': 'Choose a time',
 
@@ -56,7 +56,7 @@ export const otherEmails = {
   'mail.ticket.off.subject': 'Your ticket was cancelled: {title}',
   'mail.ticket.off': 'Your ticket for {title} on {when} was cancelled.',
   'mail.ticket.refunded': 'What you paid was sent back.',
-  'mail.ticket.refund': 'What you paid will be refunded.',
+  'mail.ticket.refund': 'What you paid will be refunded. This can take a few days.',
   'mail.ticket.surprise': 'If this is a surprise, contact us.',
   'mail.ticket.late.subject': 'Your payment comes back: {title}',
   'mail.ticket.late': 'Your payment for {title} on {when} came in too late, so we could not give you a ticket.',
@@ -67,5 +67,5 @@ export const otherEmails = {
   'mail.event.soon': '{title} is soon. We look forward to seeing you.',
   'mail.event.off.subject': 'Cancelled: {title}',
   'mail.event.off': '{title} on {when} was cancelled. We are sorry.',
-  'mail.event.refund': 'If you paid for your ticket, what you paid will be refunded.',
+  'mail.event.refund': 'If you paid for your ticket, what you paid will be refunded. This can take a few days.',
 } as const satisfies Catalogue;

@@ -147,9 +147,10 @@ export const providerAdminRoutes = new Hono()
   .get('/selling', withDb, async c => {
     const db = c.var.db;
     const pick = await readPick(db);
-    const prices = pick === 'platform' ? [] : await providerPriceOptions(db, pick, providerMode(pick));
+    const mode = pick === 'platform' ? null : providerMode(pick);
+    const prices = pick === 'platform' ? [] : await providerPriceOptions(db, pick, mode);
     c.header('Cache-Control', 'private, no-store');
-    return c.json({provider: pick, prices});
+    return c.json({provider: pick, mode, prices});
   })
 
   .get('/', withViewer, requireAuth, canSee, withDb, async c => {
@@ -232,7 +233,7 @@ export const providerAdminRoutes = new Hono()
     if ((await readPick(db)) !== 'platform') return c.json(problem('own_provider', 'Prices are added in Settings, under Payments, by whoever manages payments.'), 409);
     if (await overLimit(c, db, {kind: 'message', account: viewer.id!})) return tooMany(c);
     const outcome = await askOwnerForPrice(db, {id: viewer.id!, name: viewer.name}, c.req.valid('json'));
-    if (outcome === 'no_email') return c.json(problem('no_email', 'The site owner has not saved an email address yet: ask them another way. They can add one in Settings, under Contact.'), 409);
+    if (outcome === 'no_email') return c.json(problem('no_email', 'The site owner has not saved an email address yet, so nothing was sent. Copy the request and send it another way. They can add an address in Settings, under Contact.'), 409);
     if (outcome === 'not_sent') return c.json(problem('email_not_sent', 'The email could not be sent right now. Try again in a few minutes.'), 503);
     await audit(db, {actorUserId: viewer.id, action: 'payments_price_asked', target: ['payments', 1]});
     return c.json({ok: true});

@@ -2,7 +2,7 @@ import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-que
 import {type FormEvent, useEffect, useState} from 'react';
 
 import {codeText, type EventDetail, type EventPerson, type LostReason, type PeopleFilter, readCode, ticketsText} from '../../lib/events';
-import {REFUND_HOW} from '../../lib/sales';
+import {refundHow} from '../../lib/sales';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {formatTime} from '../booking-shared';
@@ -91,6 +91,7 @@ export function CheckIn({event, first}: {event: EventDetail; first: string}) {
 
 export function EventPeople({event}: {event: EventDetail}) {
   const me = useMe();
+  const isOwner = Boolean(me.data?.viewer.platformOwner);
   const abilities = me.data?.abilities;
   const canManage = Boolean(abilities?.manageBookings || abilities?.manageOwnBookings);
   const confirm = useConfirm();
@@ -142,7 +143,7 @@ export function EventPeople({event}: {event: EventDetail}) {
               onSelect: () =>
                 void confirm({
                   title: `Cancel the ticket of ${p.name}?`,
-                  body: `They are told by email, and ${p.quantity === 1 ? 'the seat is' : 'the seats are'} free again.${p.paid ? ` They paid ${moneyText(p.paid)}. ${REFUND_HOW} Then mark it here.` : ''}`,
+                  body: `They are told by email, and ${p.quantity === 1 ? 'the seat is' : 'the seats are'} free again.${p.paid ? ` They paid ${moneyText(p.paid)}. ${refundHow(isOwner)} Still owed here after that? Mark it.` : ''}`,
                   confirmLabel: 'Cancel ticket',
                   cancelLabel: 'Keep it',
                   pendingLabel: 'Cancelling…',
@@ -215,7 +216,7 @@ export function EventPeople({event}: {event: EventDetail}) {
                       onClick={() =>
                         void confirm({
                           title: 'Mark this payment as refunded?',
-                          body: `This only writes it down. ${REFUND_HOW}`,
+                          body: `This only writes it down. ${refundHow(isOwner)}`,
                           confirmLabel: 'Mark refunded',
                           pendingLabel: 'Saving…',
                           tone: 'primary',

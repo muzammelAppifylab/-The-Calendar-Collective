@@ -2,13 +2,13 @@ import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack
 import {type ComponentProps, useEffect, useState} from 'react';
 
 import {rules} from '../../lib/rules';
-import {type Money, PAY_LINK_FILTERS, PAY_LINK_WORDS, type PayLinkFilter, type PayLinkRow, REFUND_HOW, SALE_LIMITS as L, type SaleItem} from '../../lib/sales';
+import {type Money, PAY_LINK_FILTERS, PAY_LINK_WORDS, type PayLinkFilter, type PayLinkRow, refundHow, SALE_LIMITS as L, type SaleItem} from '../../lib/sales';
 import {AddPrice} from '../add-price';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {copyText, formatMoney, formatWhen, localDateKey} from '../booking-shared';
 import {payLinkQuery, payLinksQuery, salePricesQuery} from '../queries';
-import {when} from '../shared';
+import {useMe, when} from '../shared';
 import {Badge, Button, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Select, useConfirm, useForm, useToast} from '../ui';
 
 /**
@@ -38,6 +38,7 @@ export function PriceSelect(props: Omit<ComponentProps<typeof Select>, 'options'
 /** What was paid for a link or a package, and what has to go back. */
 export function SalePayments({payments, canManage, onDone}: {payments: SaleItem[]; canManage: boolean; onDone: () => unknown}) {
   const confirm = useConfirm();
+  const isOwner = Boolean(useMe().data?.viewer.platformOwner);
   const refunded = useMutation({mutationFn: (id: number) => bookingApi.saleRefunded(id), onSuccess: onDone});
   if (!payments.length) return <p className="muted">Nobody has paid yet.</p>;
   return (
@@ -62,7 +63,7 @@ export function SalePayments({payments, canManage, onDone}: {payments: SaleItem[
                     onClick={() =>
                       void confirm({
                         title: 'Mark this payment as refunded?',
-                        body: `This only writes it down. ${REFUND_HOW}`,
+                        body: `This only writes it down. ${refundHow(isOwner)}`,
                         confirmLabel: 'Mark refunded',
                         pendingLabel: 'Saving…',
                         action: () => refunded.mutateAsync(p.id),

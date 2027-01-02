@@ -58,6 +58,7 @@ import {
   siteQuery,
   timeOffQuery,
   twoFactorQuery,
+  STAFF_FILTER,
   usersQuery,
   webhooksQuery,
 } from './queries';
@@ -80,6 +81,13 @@ import {
   type MenuItem,
   ToastProvider,
 } from './ui';
+
+/**
+ * An address's own values, checked. What `check` leaves out is really gone: the router would otherwise hand the screen the
+ * address's own (an old link's `?tab=events`), and the screen could not load.
+ */
+const only = <F extends (search: Record<string, unknown>) => object>(names: readonly string[], check: F): F =>
+  ((search: Record<string, unknown>) => ({...Object.fromEntries(names.map(name => [name, undefined])), ...check(search)})) as F;
 
 /** `?new=1`: open the screen's create drawer (the sidebar's Create menu links here). */
 const newSearch = (search: Record<string, unknown>): {new?: 1} =>
@@ -184,7 +192,7 @@ const NAV_GROUPS: {title?: string; items: NavItem[]}[] = [
       // Who only has bookings finds the events there: the list of people and the door.
       {to: '/appointments', label: 'Services', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup', 'seeBookings', 'seeOwnBookings']},
       {to: '/availability', label: 'Availability', icon: 'clock', ability: ['manageSchedules', 'manageOwnSchedules', 'seeSetup']},
-      {to: '/payments', label: 'Packages, coupons and links', icon: 'credit-card', ability: ['managePayments', 'seePayments'], extra: ['packages', 'coupons', 'paylinks']},
+      {to: '/payments', label: 'Selling', icon: 'credit-card', ability: ['managePayments', 'seePayments'], extra: ['packages', 'coupons', 'paylinks']},
     ],
   },
   {
@@ -546,8 +554,8 @@ const accountRoute = createRoute({
   path: '/account',
   staticData: {title: 'Your account'},
   // `?tab=security`: a link can open one section of the account screen.
-  validateSearch: (search: Record<string, unknown>): {tab?: string} =>
-    typeof search.tab === 'string' ? {tab: search.tab} : {},
+  validateSearch: only(['tab'], (search: Record<string, unknown>): {tab?: string} =>
+    typeof search.tab === 'string' ? {tab: search.tab} : {}),
   loader: ({context: {queryClient}}) =>
     warm(
       queryClient.ensureQueryData(meQuery),
@@ -567,7 +575,7 @@ const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/users',
   staticData: {title: 'People'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(usersQuery({find: '', status: ''}))),
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(usersQuery(STAFF_FILTER))),
   component: lazyRouteComponent(() => import('./screens/users'), 'Users'),
 });
 const rolesRoute = createRoute({
@@ -590,7 +598,7 @@ const appointmentsRoute = createRoute({
   staticData: {title: 'Services'},
   // `?edit=12`: that service's form; `?limits=1`: the host's meeting limits (Availability links to both).
   // `?tab=events&event=12&code=K7QM2XRA`: the Events tab, one of them, and a ticket's code (its QR opens this).
-  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; tab?: 'events' | 'templates' | 'forms'; event?: number; code?: string} => {
+  validateSearch: only(['new', 'edit', 'limits', 'tab', 'event', 'code'], (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; tab?: 'events' | 'templates' | 'forms'; event?: number; code?: string} => {
     const edit = Number(search.edit);
     if (search.tab === 'events') {
       const event = Number(search.event);
@@ -599,7 +607,7 @@ const appointmentsRoute = createRoute({
     }
     if (search.tab === 'templates' || search.tab === 'forms') return {tab: search.tab};
     return {...newSearch(search), ...(Number.isSafeInteger(edit) && edit > 0 ? {edit} : {}), ...(Number(search.limits) === 1 ? {limits: 1 as const} : {})};
-  },
+  }),
   loader: ({context: {queryClient}}) =>
     warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER)), queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/appointments'), 'Appointments'),
@@ -609,7 +617,7 @@ const availabilityRoute = createRoute({
   path: '/availability',
   staticData: {title: 'Availability'},
   // `?mine=1`: the viewer's own hours, even when they have none yet (the Overview's "Set your weekly hours").
-  validateSearch: (search: Record<string, unknown>): {mine?: 1} => (Number(search.mine) === 1 ? {mine: 1} : {}),
+  validateSearch: only(['mine'], (search: Record<string, unknown>): {mine?: 1} => (Number(search.mine) === 1 ? {mine: 1} : {})),
   loader: ({context: {queryClient}}) =>
     warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(hostCalendarsQuery(null)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/availability'), 'Availability'),
@@ -619,12 +627,12 @@ const emailsRoute = createRoute({
   path: '/emails',
   staticData: {title: 'Emails'},
   // `?appointment=12`: one service's booking emails (the appointment form links here). `?tab=news&add=1`: a new automatic email.
-  validateSearch: (search: Record<string, unknown>): {tab?: 'news' | 'team'; appointment?: number; add?: 1} => {
+  validateSearch: only(['tab', 'appointment', 'add'], (search: Record<string, unknown>): {tab?: 'news' | 'team'; appointment?: number; add?: 1} => {
     const tab = (['news', 'team'] as const).find(item => item === search.tab);
     if (tab) return {tab, ...(tab === 'news' && Number(search.add) === 1 ? {add: 1 as const} : {})};
     const id = Number(search.appointment);
     return Number.isSafeInteger(id) && id > 0 ? {appointment: id} : {};
-  },
+  }),
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(extrasQuery)),
   component: lazyRouteComponent(() => import('./screens/emails'), 'Emails'),
 });
@@ -632,10 +640,10 @@ const emailsRoute = createRoute({
 const automationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/automations',
-  validateSearch: (search: Record<string, unknown>): {appointment?: number} => {
+  validateSearch: only(['appointment'], (search: Record<string, unknown>): {appointment?: number} => {
     const id = Number(search.appointment);
     return Number.isSafeInteger(id) && id > 0 ? {appointment: id} : {};
-  },
+  }),
   beforeLoad: ({search}) => {
     throw redirect({to: '/emails', search, replace: true});
   },
@@ -645,15 +653,15 @@ const webhooksRoute = createRoute({
   path: '/webhooks',
   staticData: {title: 'Webhooks and API'},
   // `?tab=keys`: the API keys.
-  validateSearch: (search: Record<string, unknown>): {tab?: 'keys'} => (search.tab === 'keys' ? {tab: 'keys'} : {}),
+  validateSearch: only(['tab'], (search: Record<string, unknown>): {tab?: 'keys'} => (search.tab === 'keys' ? {tab: 'keys'} : {})),
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(webhooksQuery)),
   component: lazyRouteComponent(() => import('./screens/webhooks'), 'Webhooks'),
 });
 const paymentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/payments',
-  staticData: {title: 'Packages, coupons and links'},
-  validateSearch: (search: Record<string, unknown>): {tab?: 'links' | 'packages' | 'coupons'} => (search.tab === 'links' || search.tab === 'packages' || search.tab === 'coupons' ? {tab: search.tab} : {}),
+  staticData: {title: 'Selling'},
+  validateSearch: only(['tab'], (search: Record<string, unknown>): {tab?: 'links' | 'packages' | 'coupons'} => (search.tab === 'links' || search.tab === 'packages' || search.tab === 'coupons' ? {tab: search.tab} : {})),
   // Without a tab: the first of these tools that is on. None: Settings, where they are turned on.
   beforeLoad: async ({search, context: {queryClient}}) => {
     if (search.tab) return;
@@ -679,11 +687,13 @@ const bookingsRoute = createRoute({
   // `?view=calendar`: the calendar instead of the list.
   // `?needs=answer|refund|host`: only what waits for staff (the overview's notices link there).
   // `?new=1`: the "New booking" form (the sidebar's Create menu).
-  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'; needs?: BookingNeed; new?: 1} => {
+  // `?booking=12`: that booking's details (the overview's rows link there).
+  validateSearch: only(['tab', 'view', 'needs', 'new', 'booking'], (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'; needs?: BookingNeed; new?: 1; booking?: number} => {
     const tab = BOOKING_TABS.find(item => item.value === search.tab)?.value;
     const needs = BOOKING_NEEDS.find(item => item === search.needs);
-    return {...newSearch(search), ...(needs && search.view !== 'calendar' ? {needs} : {}), ...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {})};
-  },
+    const booking = Number(search.booking);
+    return {...newSearch(search), ...(Number.isSafeInteger(booking) && booking > 0 ? {booking} : {}), ...(needs && search.view !== 'calendar' ? {needs} : {}), ...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {})};
+  }),
   loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming', needs: search.needs ?? '', calendar: search.view === 'calendar'}) as const,
   loader: ({context: {queryClient}, deps}) =>
     warm(
@@ -702,10 +712,10 @@ const contactsRoute = createRoute({
   path: '/contacts',
   staticData: {title: 'Clients'},
   // `?new=1`: the "Add client" form (the sidebar's Create menu); `?client=u12`: that client's card (a name on a booking).
-  validateSearch: (search: Record<string, unknown>): {tab?: 'emails'; new?: 1; client?: string} => {
+  validateSearch: only(['tab', 'new', 'client'], (search: Record<string, unknown>): {tab?: 'emails'; new?: 1; client?: string} => {
     if (search.tab === 'emails') return {tab: 'emails'};
     return {...newSearch(search), ...(typeof search.client === 'string' && CONTACT_ID_RE.test(search.client) ? {client: search.client} : {})};
-  },
+  }),
   // Where news emails were before.
   beforeLoad: ({search}) => {
     if (search.tab === 'emails') throw redirect({to: '/emails', search: {tab: 'news'}, replace: true});
@@ -718,7 +728,7 @@ const analyticsRoute = createRoute({
   path: '/analytics',
   staticData: {title: 'Analytics'},
   // `?from=&to=` (days, both kept or neither), `?appointment=12`, `?host=3`: a filtered view can be shared or reloaded.
-  validateSearch: (search: Record<string, unknown>): AnalyticsSearch => {
+  validateSearch: only(['from', 'to', 'appointment', 'host'], (search: Record<string, unknown>): AnalyticsSearch => {
     const id = (value: unknown) => {
       const n = Number(value);
       return Number.isSafeInteger(n) && n > 0 ? n : undefined;
@@ -729,7 +739,7 @@ const analyticsRoute = createRoute({
     const appointment = id(search.appointment);
     const host = id(search.host);
     return {...(from && to ? {from, to} : {}), ...(appointment ? {appointment} : {}), ...(host ? {host} : {})};
-  },
+  }),
   loaderDeps: ({search}) => search,
   loader: ({context: {queryClient}, deps}) => {
     const filter = analyticsFilterOf(deps);
@@ -760,10 +770,10 @@ const settingsRoute = createRoute({
   path: '/settings',
   staticData: {title: 'Settings'},
   // `?tab=payments`: one part of it.
-  validateSearch: (search: Record<string, unknown>): {tab?: SettingsTab} => {
+  validateSearch: only(['tab'], (search: Record<string, unknown>): {tab?: SettingsTab} => {
     const tab = SETTINGS_TABS.find(item => item.value === search.tab)?.value;
     return tab ? {tab} : {};
-  },
+  }),
   beforeLoad: ({location}) => {
     const tab = OLD_PARTS[location.hash];
     if (tab) throw redirect({to: '/settings', search: {tab}, replace: true});
@@ -776,14 +786,14 @@ const activityRoute = createRoute({
   path: '/activity',
   staticData: {title: 'Activity'},
   // `?kind=&period=&who=`: the filters live in the URL, so a filtered view can be shared or reloaded.
-  validateSearch: (search: Record<string, unknown>): {kind?: ActivityKind; period?: ActivityPeriod; who?: string} => {
+  validateSearch: only(['kind', 'period', 'who'], (search: Record<string, unknown>): {kind?: ActivityKind; period?: ActivityPeriod; who?: string} => {
     const who = typeof search.who === 'string' ? search.who.trim().slice(0, ACTIVITY_SEARCH_MAX) : '';
     return {
       ...(isActivityKind(search.kind) ? {kind: search.kind} : {}),
       ...(isActivityPeriod(search.period) ? {period: search.period} : {}),
       ...(who ? {who} : {}),
     };
-  },
+  }),
   loaderDeps: ({search}): ActivityFilter => ({kind: search.kind ?? '', period: search.period ?? '', who: search.who ?? ''}),
   loader: ({context: {queryClient}, deps}) => warm(queryClient.ensureInfiniteQueryData(activityQuery(deps))),
   component: lazyRouteComponent(() => import('./screens/activity'), 'Activity'),

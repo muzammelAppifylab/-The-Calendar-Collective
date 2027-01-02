@@ -4,6 +4,7 @@ import {validator} from 'hono/validator';
 
 import {Prisma} from '../../generated/prisma/client';
 import {normalizePhone} from '../../lib/booking';
+import {isFreeMail} from '../../lib/approval';
 import {cleanFieldValue, cleanHostNote, cleanLine, CONTACT_LIMITS as L} from '../../lib/contacts';
 import {audit} from '../../platform/auth';
 import {normalizeEmail} from '../../platform/auth/input';
@@ -22,6 +23,7 @@ import {loadFields} from './contact-setup';
  *
  *   POST   /site-api/contacts                    `site:booking:manage`: add somebody who hasn't booked
  *   GET    /site-api/contacts/company-names?search=  the companies already written on people they may see (8), to pick from
+ *                                                    (`?domain=acme.com`: the usual one of people with such an address)
  *   GET    /site-api/contacts/:id/card           everything saved about them
  *   PATCH  /site-api/contacts/:id/card           only what is sent changes: {firstName, lastName, phone, company, values}
  *   PUT    /site-api/contacts/:id/favourite      {on}: your own
@@ -88,7 +90,12 @@ const peopleBody = validator('json', (value, c) => {
   return {handles: handles as Handle[]};
 });
 
+const DOMAIN_RE = /^(?=.{4,190}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 const companyQuery = validator('query', (value, c) => {
+  if (typeof value.domain === 'string') {
+    const domain = value.domain.toLowerCase();
+    return DOMAIN_RE.test(domain) ? {domain} : c.json(invalid({domain: 'Send the part of an address after the @.'}), 422);
+  }
   const search = cleanLine(value.search);
   if (!search) return c.json(invalid({search: 'Type the start of a company’s name.'}), 422);
   return search.length > L.company ? c.json(invalid({search: `Use at most ${L.company} characters.`}), 422) : {search};
@@ -126,15 +133,25 @@ export const contactPeopleRoutes = new Hono()
     throw error;
   })
   .get('/company-names', companyQuery, ...read, async c => {
-    const {search} = c.req.valid('query');
+    const asked = c.req.valid('query');
     const reach = await contactScope(c, PERMISSIONS.BOOKING_READ);
+    c.header('Cache-Control', 'private, no-store');
+    if ('domain' in asked) {
+      // Gmail and the like say nothing about where somebody works.
+      if (isFreeMail(`@${asked.domain}`)) return c.json({items: []});
+      const rows = await c.var.db.$queryRaw<{company: string}[]>`
+        SELECT min(ct."company") AS "company" FROM "contacts" ct LEFT JOIN "users" u ON u."id" = ct."user_id"
+        WHERE ct."company" IS NOT NULL AND split_part(lower(COALESCE(ct."email", u."email")), '@', 2) = ${asked.domain} AND ${seenSql(reach)}
+        GROUP BY lower(ct."company") ORDER BY count(*) DESC, lower(ct."company") LIMIT 1`;
+      return c.json({items: rows.map(x => x.company)});
+    }
+    const {search} = asked;
     const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
     // Written two ways (“Acme”, “acme”): once.
     const rows = await c.var.db.$queryRaw<{company: string}[]>`
       SELECT min(ct."company") AS "company" FROM "contacts" ct
       WHERE ct."company" IS NOT NULL AND ct."company" ILIKE ${like} AND ${seenSql(reach)}
       GROUP BY lower(ct."company") ORDER BY lower(ct."company") LIMIT 8`;
-    c.header('Cache-Control', 'private, no-store');
     return c.json({items: rows.map(r => r.company)});
   })
 

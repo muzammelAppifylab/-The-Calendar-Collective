@@ -41,13 +41,21 @@ const ABOUT: Record<ProviderName, string> = {
   paypal: 'If you want to use your own PayPal account directly.',
 };
 
+/** PayPal's keys look the same in both modes, so it needs one more value; the others say it by the key itself. */
+const GO_LIVE: Record<ProviderName, string> = {
+  ezypay: 'For real payments, add your live keys under Production.',
+  stripe: 'For real payments, add your live keys under Production.',
+  paypal: 'For real payments, add PAYPAL_MODE with the value live under Production, next to your live keys.',
+};
+
 function statusLine(p: ProviderStatus): string {
   if (p.liveInPreview) return 'Live keys: the Preview only takes test payments. Use the sandbox keys under Staging.';
   if (p.keyLooksWrong) return 'The secret key is not a secret key. Check what was pasted on the Secrets page.';
   if (p.modesDiffer) return 'The publishable key is of the other mode than the secret key.';
   const added = p.secrets.filter(s => s.set).length;
   if (added < p.secrets.length) return added ? `${added} of ${p.secrets.length} keys added.` : 'Not set up.';
-  return p.ready ? `Ready (${p.mode === 'live' ? 'live' : 'test'} mode).` : 'Not ready yet.';
+  if (!p.ready) return 'Not ready yet.';
+  return p.mode === 'live' ? 'Ready (live mode).' : `Ready (test mode): no real money is taken. ${GO_LIVE[p.provider]}`;
 }
 
 function ProviderSetup({provider, owner}: {provider: ProviderStatus; owner: boolean}) {

@@ -5,6 +5,7 @@ import {app} from '../../src/server/app';
 import {wakeCampaigns} from '../../src/server/campaigns';
 import {remindEvents, startNotice} from '../../src/server/event-notices';
 import {ticketPath} from '../../src/server/events';
+import {tellOwedSales} from '../../src/server/owed-sales';
 import {addDays} from '../../src/server/slots';
 import {appEmailMode, Browser, configureEnv, DATABASE_URL, db, emails, meetingCap, meetings, ownerSignedIn, resetDatabase, signedIn, storedFiles, userId} from './support/harness';
 import {chargeOf, payPlatform, payStripe, refundPlatform, resetMoney, sessionOf, stripeSays, useStripe} from './support/money';
@@ -251,6 +252,30 @@ describe.skipIf(!DATABASE_URL)('events: staff (integration, real Postgres)', () 
     expect(await one(e)).toMatchObject({confirmed: 3, arrived: 2, people: 1});
     await owner.post(`${ADMIN}/${e.id}/people/${id}/cancel`);
     expect((await checkIn(e, code)).json.error).toBe('not_valid');
+  });
+
+  it('money that has to go back reaches the site owner: one email for the event, and the overview', async () => {
+    await db.platformSetting.upsert({where: {id: 1}, create: {id: 1, ownerEmail: 'boss@example.test'}, update: {ownerEmail: 'boss@example.test'}});
+    const attention = async (by = owner) => (await by.get('/site-api/bookings/admin/attention')).json.sales;
+    const e = await make({kinds: [seat({priceKey: 'short-20'})]});
+    await buy(e, 'Maria');
+    await buy(e, 'Bob');
+    expect(await attention()).toEqual([]);
+    await tellOwedSales(db);
+    expect(about('Refund owed')).toEqual([]);
+    await owner.post(`${ADMIN}/${e.id}/cancel`);
+    expect(await attention()).toEqual([{kind: 'EVENT', eventId: e.id, title: 'Autumn talk', count: 2}]);
+    // Somebody who takes bookings, but not payments, isn't told.
+    expect(await attention(await role('lena@example.test', ['site:booking:read_own'], '203.0.113.9'))).toEqual([]);
+    await tellOwedSales(db);
+    await tellOwedSales(db);
+    const mail = emails.filter(m => m.subject === 'Refund owed: Autumn talk');
+    expect(new Set(mail.map(m => m.key)).size).toBe(1);
+    expect(mail[0]).toMatchObject({to: 'boss@example.test', text: expect.stringContaining('2 payments for Autumn talk have to go back')});
+    // An old one isn't news any more, but still on the overview.
+    emails.length = 0;
+    await tellOwedSales(db, new Date(Date.now() + 3_600_000));
+    expect(emails).toEqual([]);
   });
 
   it('one person’s ticket is cancelled: they are told once, the seat is free, what they paid is owed until it went back', async () => {

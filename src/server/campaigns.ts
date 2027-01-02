@@ -1,7 +1,6 @@
 import {Prisma} from '../generated/prisma/client';
 import {STATS_TIMEZONE} from '../lib/analytics';
 import type {Audience, AudienceCount} from '../lib/news';
-import {SiteKeyMissing} from '../platform/api';
 import {sendJob} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {MAX_EMAIL_BATCH, sendEmailBatch} from '../platform/email';
@@ -9,6 +8,7 @@ import {baseUrl, noticeHtml} from './booking-notices';
 import type {Handle} from './contact-store';
 import {filled} from './email-values';
 import {type EventNews, eventNews} from './event-notices';
+import {skippedHere} from './no-site-key';
 
 /**
  * One email to many contacts, only to those with a saved yes (docs/agent/email.md › Sending to a list; FEATURE-LIST C45),
@@ -187,7 +187,7 @@ export async function runCampaign(db: PrismaClient, data: unknown): Promise<void
         });
       } catch (error) {
         // A bare local checkout, as the other emails: counted as sent.
-        if (!(error instanceof SiteKeyMissing)) throw error;
+        if (!skippedHere(error)) throw error;
         console.warn('[news] email not sent: no Site Key here');
       }
       if (sent && !sent.ok && sent.problem !== 'conflict') {

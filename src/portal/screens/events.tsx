@@ -161,7 +161,7 @@ function OneEvent({open, id, code, readOnly, onClose, onEdit}: {open: boolean; i
     e &&
     void confirm({
       title: `Cancel “${e.title}”?`,
-      body: `${e.people ? `${e.people === 1 ? '1 person has a ticket and is' : `${e.people} people have a ticket and are`} told by email, and paid tickets are marked as refund owed: you send the money back yourself.` : 'Nobody has a ticket yet.'} This can’t be undone.`,
+      body: `${e.people ? `${e.people === 1 ? '1 person has a ticket and is' : `${e.people} people have a ticket and are`} told by email. Paid tickets are marked as refund owed: ${me.data?.viewer.platformOwner ? 'you send the money back yourself' : 'the site owner sends the money back'}.` : 'Nobody has a ticket yet.'} This can’t be undone.`,
       confirmLabel: 'Cancel the event',
       cancelLabel: 'Keep it',
       pendingLabel: 'Cancelling…',

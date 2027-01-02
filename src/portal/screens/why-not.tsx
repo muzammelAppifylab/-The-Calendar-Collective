@@ -68,7 +68,7 @@ function Reason({reason, answer, onClose, onSchedule}: {reason: WhyReason; answe
       fix = toService('Choose another host');
       break;
     case 'no_hosts':
-      text = 'Nobody in its pool of hosts takes bookings.';
+      text = 'None of its hosts takes bookings.';
       fix = toService('Open the service');
       break;
     case 'past':

@@ -1,15 +1,17 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useState} from 'react';
 
+import {isFreeMail} from '../../lib/approval';
 import {normalizePhone} from '../../lib/booking';
 import {cleanFieldValue, cleanLine, CONTACT_LIMITS as L, type ContactCard, type ContactFieldDef, type ContactRow} from '../../lib/contacts';
 import {ApiError} from '../api';
-import {type CardPatch, companiesQuery, contactApi, contactSetupQuery} from '../contact-api';
+import {type CardPatch, companiesQuery, companyAtQuery, contactApi, contactSetupQuery} from '../contact-api';
 import {usePaused} from '../shared';
 import {ItemForm} from './contact-setup';
 import {Button, Drawer, ErrorNote, Field, rules, Select, useForm, useToast} from '../ui';
 
 const PHONE_WRONG = 'Enter the phone number with its country code, like +44 20 7946 0000.';
+const EMAIL_RE = /^[^\s@]+@([^\s@]+\.[^\s@.]{2,})$/;
 const phoneRule = (v: string) => (!v.trim() || normalizePhone(v) ? null : PHONE_WRONG);
 
 /** The company, suggesting the ones already saved: one company keeps one spelling. */
@@ -26,13 +28,28 @@ function CompanyInput({field}: {field: ReturnType<ReturnType<typeof useForm<Reco
   );
 }
 
+/** Others with an address there work at a company we know: one press fills it in. Never by itself: it is a guess. */
+function CompanyGuess({email, onPick}: {email: string; onPick: (name: string) => void}) {
+  const domain = EMAIL_RE.exec(usePaused(email.trim().toLowerCase()))?.[1] ?? '';
+  const name = useQuery(companyAtQuery(domain && !isFreeMail(`@${domain}`) ? domain : '')).data?.items[0];
+  if (!name) return null;
+  return (
+    <p className="field-hint">
+      Others with this email domain are at {name}.{' '}
+      <Button variant="link" onClick={() => onPick(name)}>
+        Use it
+      </Button>
+    </p>
+  );
+}
+
 /** "Add contact": somebody who hasn't booked. */
 export function AddContact({onClose, onAdded}: {onClose: () => void; onAdded: (id: string) => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const form = useForm(
     {firstName: '', lastName: '', email: '', phone: '', company: ''},
-    {firstName: [rules.required('Enter their first name.')], email: [v => (/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(v.trim()) ? null : 'Enter an email address like name@example.com.')], phone: [phoneRule]}
+    {firstName: [rules.required('Enter their first name.')], email: [v => (EMAIL_RE.test(v.trim()) ? null : 'Enter an email address like name@example.com.')], phone: [phoneRule]}
   );
   const add = useMutation({
     mutationFn: contactApi.add,
@@ -77,6 +94,7 @@ export function AddContact({onClose, onAdded}: {onClose: () => void; onAdded: (i
         <Field id="f-company" label="Company" optional error={form.error('company')}>
           <CompanyInput field={form.field('company')} />
         </Field>
+        {!form.values.company.trim() && <CompanyGuess email={form.values.email} onPick={name => form.set('company', name)} />}
         {add.error && !(add.error instanceof ApiError && Object.keys(add.error.fields).length) && <ErrorNote error={add.error} />}
       </div>
     </Drawer>

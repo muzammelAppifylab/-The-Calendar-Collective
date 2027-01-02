@@ -84,7 +84,11 @@ export interface SaleItem {
 }
 
 /** Where staff send money back: nothing is refunded from this dashboard. */
-export const REFUND_HOW = 'Send the money back first. Paid with the built-in payments: in the dashboard where you manage this site, open Payments, pick the payment and press Refund. Paid with your own Stripe, PayPal or Ezypay: do it there.';
+export const REFUND_HOW = 'Send the money back in the dashboard where you manage this site: open Payments, pick the payment, press Refund. A full refund is then marked here by itself. Paid through your own Stripe, PayPal or Ezypay? Send it back there.';
+
+/** The same for everybody else who works here: they can't open those payments, so they ask. Also in the hosts' emails. */
+export const REFUND_ASK = 'Only the site owner can send the money back, so ask them. They do it in the dashboard where they manage this site: Payments, pick the payment, Refund. A full refund is then marked here by itself.';
+export const refundHow = (owner: boolean | undefined) => (owner ? REFUND_HOW : REFUND_ASK);
 
 export const PAY_LINK_FILTERS = ['open', 'paid', 'refund'] as const;
 export type PayLinkFilter = (typeof PAY_LINK_FILTERS)[number];
@@ -120,6 +124,8 @@ export interface MyPackage {
   left: number;
   expiresAt: string;
   state: PackageState;
+  /** The client's own list, while it can be used: what it is good for. */
+  services?: PackageOffer['services'];
 }
 
 export type PackageState = 'open' | 'used' | 'expired' | 'refunded';

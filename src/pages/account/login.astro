@@ -24,7 +24,7 @@ const {site, viewer} = await staticContext(Astro.request);
     <div class="auth-pane">
       <div class="auth-head">
         <h1 id="login-title">Welcome back</h1>
-        <p id="login-lead">Sign in to see your bookings and manage your availability.</p>
+        <p id="login-lead">Sign in to see, move or cancel your bookings.</p>
       </div>
       <p class="notice notice-error" id="login-notice" role="alert" hidden></p>
 
@@ -144,7 +144,7 @@ const {site, viewer} = await staticContext(Astro.request);
     let email = '';
 
     const LEADS = {
-      password: 'Sign in to see your bookings and manage your availability.',
+      password: 'Sign in to see, move or cancel your bookings.',
       code: "Enter your email and we'll send you a 6-digit code. No password needed.",
       twoFactor: 'Open your authenticator app and enter the 6-digit code for this site. Lost your phone? Enter one of your recovery codes instead.',
     };
@@ -158,6 +158,8 @@ const {site, viewer} = await staticContext(Astro.request);
       $('use-password').hidden = form !== emailForm;
       $('use-code').hidden = form !== loginForm;
       $('login-alt').hidden = form === codeForm || form === emailCodeForm;
+      // Already past the password: they have an account.
+      $('login-links').hidden = form === codeForm;
       $<HTMLInputElement>(focus).focus();
     }
 

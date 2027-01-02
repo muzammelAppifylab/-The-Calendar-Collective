@@ -97,8 +97,9 @@ if (Astro.response.status === 503) Astro.response.headers.set('Retry-After', '60
             {t('tryAgain')}
           </a>
         ) : (
-          <a class="button" href="/">
-            {t('page.home')}
+          // Their booking says what became of it, and lets them book again.
+          <a class="button" href={valid && status !== 404 ? `/book/manage/${token}/` : '/book/manage/'}>
+            {t(valid && status !== 404 ? 'manage.title' : 'page.findYours')}
           </a>
         )}
       </p>

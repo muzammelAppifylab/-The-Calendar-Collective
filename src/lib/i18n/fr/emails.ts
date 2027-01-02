@@ -23,6 +23,8 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'Téléphone : votre {@host} vous appelle.',
   'mail.join': 'Rejoindre : {link}',
   'mail.joinEmail': 'Rejoindre : utilisez le lien « Rejoindre » de votre e-mail de confirmation.',
+  'mail.joinHere': 'Rejoindre : ouvrez votre réservation avec le lien de cet e-mail.',
+  'mail.openBooking': 'Ouvrir votre réservation',
   'mail.joinLater': 'Rejoindre : en ligne. Votre {@host} vous enverra le lien avant le début.',
 
   'mail.confirmed.subject': 'Confirmée : {title}',
@@ -52,7 +54,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled.subject': 'Annulée : {title}',
   'mail.cancelled': 'Votre réservation pour {title} le {when} est annulée.',
   'mail.cancelledByHost': 'Votre {@host} a annulé votre réservation pour {title} le {when}.',
-  'mail.refund': 'Votre paiement vous sera remboursé.',
+  'mail.refund': 'Votre paiement vous sera remboursé. Cela peut prendre quelques jours.',
   'mail.fileCancels': 'Si vous l’aviez ajoutée à votre calendrier, le fichier de calendrier de votre e-mail de confirmation l’annule désormais.',
   'mail.tellGuests': 'Nous n’écrivons pas à vos {@guests} : merci de les prévenir.',
   'mail.tellGuestsFile': 'Nous n’écrivons pas à vos {@guests} : merci de les prévenir. Leurs fichiers de calendrier sont eux aussi à jour.',

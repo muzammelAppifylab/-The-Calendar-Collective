@@ -82,14 +82,15 @@ export function forInvitee(location: StoredLocation, confirmed: boolean, hideAdd
 
 /**
  * The email line saying where, or how to join. `platform`: the booking has a platform meeting; `join`:
- * the absolute link to our join page (only the confirmation has the token for it). `forHost`: the hosts'
+ * the absolute link to our join page (only the confirmation has the token for it); `here`: the email links to the booking itself. `forHost`: the hosts'
  * own emails (the invitee's number in full). `say`: our sentences in the owner's words, for a client's email; `t`: in the
  * client's language instead (with those words, `ClientLanguage.own`).
  */
-export function whereLine(location: StoredLocation, meeting: {platform: boolean; join?: string}, forHost = false, say: (text: string) => string = text => text, t?: Say): string {
+export function whereLine(location: StoredLocation, meeting: {platform: boolean; join?: string; here?: boolean}, forHost = false, say: (text: string) => string = text => text, t?: Say): string {
   if (t && !forHost) return whereIn(location, meeting, t);
   switch (location.kind) {
     case 'IN_PERSON':
+      if (!location.value && forHost) return 'Where: in person. The service has no address, so tell the client where.';
       return location.value ? `Where: ${location.value}` : say('Where: in person (the host will tell you where).');
     case 'PHONE_HOST':
       return forHost ? `Phone: the guest calls you on ${location.value}.` : `${say('Phone: call the host on')} ${location.value}.`;
@@ -99,12 +100,14 @@ export function whereLine(location: StoredLocation, meeting: {platform: boolean;
     case 'LINK':
       return `Join: ${location.value}`;
     default:
+      // A host has no confirmation email: they start the meeting from the booking.
+      if (forHost && !meeting.join) return meeting.platform ? 'Join: open the booking in your dashboard and press Start meeting.' : 'Online: send the client a joining link before the start.';
       if (meeting.platform) return meeting.join ? `Join: ${meeting.join}` : 'Join: use the Join link in your confirmation email.';
       return say('Join: online. The host will send the joining link before the start.');
   }
 }
 
-function whereIn(location: StoredLocation, meeting: {platform: boolean; join?: string}, t: Say): string {
+function whereIn(location: StoredLocation, meeting: {platform: boolean; join?: string; here?: boolean}, t: Say): string {
   switch (location.kind) {
     case 'IN_PERSON':
       return location.value ? t('mail.where', {place: location.value}) : t('mail.whereAsk');
@@ -115,7 +118,7 @@ function whereIn(location: StoredLocation, meeting: {platform: boolean; join?: s
     case 'LINK':
       return t('mail.join', {link: location.value ?? ''});
     default:
-      if (meeting.platform) return meeting.join ? t('mail.join', {link: meeting.join}) : t('mail.joinEmail');
+      if (meeting.platform) return meeting.join ? t('mail.join', {link: meeting.join}) : t(meeting.here ? 'mail.joinHere' : 'mail.joinEmail');
       return t('mail.joinLater');
   }
 }

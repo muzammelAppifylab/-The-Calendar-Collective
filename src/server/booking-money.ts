@@ -27,17 +27,18 @@ export const dueText = (row: DueRow, tag = 'en-GB'): string | null => (row.dueMi
 /**
  * What a booking's emails say about money: what was paid, and where. Read from the payment itself (the order, or the
  * checkout at the owner's own provider), never worked out again from today's prices. The same words on every retry of an
- * email: its key is fixed, so its text must be too. Null for a free booking. Read once, said in any language.
+ * email: its key is fixed, so its text must be too. A test payment says that it was one. Null for a free booking. Read once, said in any language.
  */
 export async function moneyLine(db: Pick<PrismaClient, 'order' | 'providerCheckout'>, booking: {checkoutId: string | null; clientPackageId: number | null} & DueRow): Promise<((t: Say) => string) | null> {
   if (dueText(booking)) return t => t('pay.toPay', {amount: dueText(booking, t.tag)!});
   if (booking.clientPackageId) return t => t('mail.paidPackage');
   if (!booking.checkoutId) return null;
+  const paid = (minor: number, currency: string, mode: string) => (t: Say) => `${t('mail.paid', {amount: formatMoney(minor, currency, t.tag)})}${mode === 'test' ? ` (${t('test.mode')})` : ''}`;
   const own = /^ppc_(\d{1,9})$/.exec(booking.checkoutId);
   if (own) {
-    const row = await db.providerCheckout.findUnique({where: {id: Number(own[1])}, select: {price: {select: {amountMinor: true, currency: true}}}});
-    return row && (t => t('mail.paid', {amount: formatMoney(row.price.amountMinor, row.price.currency, t.tag)}));
+    const row = await db.providerCheckout.findUnique({where: {id: Number(own[1])}, select: {mode: true, price: {select: {amountMinor: true, currency: true}}}});
+    return row && paid(row.price.amountMinor, row.price.currency, row.mode);
   }
-  const order = await db.order.findUnique({where: {checkoutId: booking.checkoutId}, select: {amountCents: true, currency: true}});
-  return order && (t => t('mail.paid', {amount: formatMoney(order.amountCents, order.currency, t.tag)}));
+  const order = await db.order.findUnique({where: {checkoutId: booking.checkoutId}, select: {mode: true, amountCents: true, currency: true}});
+  return order && paid(order.amountCents, order.currency, order.mode);
 }

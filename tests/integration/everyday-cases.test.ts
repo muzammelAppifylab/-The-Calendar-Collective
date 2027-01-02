@@ -83,8 +83,8 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
       await make({title: 'Shave', hostId: bobId});
       const made = await booked();
       const leaving = (await admin.get(`/site-api/bookings/admin/leaving/${saraId}`)).json;
-      expect(leaving).toMatchObject({upcoming: 1, next: [{id: made, name: 'Maria Lopez', title: 'Haircut'}], services: [{id, title: 'Haircut'}]});
-      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 0, requests: 0});
+      expect(leaving).toMatchObject({upcoming: 1, requests: 0, next: [{id: made, name: 'Maria Lopez', title: 'Haircut'}], services: [{id, title: 'Haircut'}]});
+      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 0, requests: 0, sales: []});
       // The public view is cached by now: suspending must clear it.
       expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(200);
 
@@ -92,7 +92,7 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
       expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(404);
       expect((await visitor().get(`/site-api/appointments/haircut/slots?from=${today()}&to=${today()}&tz=UTC`)).status).toBe(404);
       expect((await book(visitor(), {email: 'new@example.test', start: slot(12)})).status).toBe(404);
-      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 1, requests: 0});
+      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 1, requests: 0, sales: []});
       expect(((await admin.get('/site-api/bookings/admin?when=all&needs=host')).json.items as {id: number}[]).map(b => b.id)).toEqual([made]);
       expect(((await admin.get(`/site-api/bookings/admin?hostId=${bobId}`)).json.items as unknown[])).toHaveLength(0);
       const services = (await admin.get('/site-api/bookings/admin/services')).json.items as {title: string}[];
@@ -103,7 +103,7 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
       expect([stays.status, stays.json.message]).toEqual([422, 'This booking’s host no longer has an active account. Hand it to somebody else.']);
       expect((await admin.post(`/site-api/bookings/admin/${made}/move`, {hostId: bobId})).status).toBe(200);
       expect((await row(made)).hostId).toBe(bobId);
-      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 0, requests: 0});
+      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 0, requests: 0, sales: []});
 
       expect((await suspend(saraId, 'active')).status).toBe(200);
       expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(200);
@@ -163,7 +163,36 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
     expect((await suspend(id)).status).toBe(200);
   });
 
+  it('a client with an account has an address for everyone who works here: whole for the owner, masked for the rest', async () => {
+    await make({notifyNoShow: false});
+    const id = await booked({firstName: 'Mia', email: 'member@example.test'}, member);
+    expect((await row(id)).userId).toBe(await userId('member@example.test'));
+    for (const who of [admin, sara]) {
+      const [seen] = (await who.get('/site-api/bookings/admin?when=all')).json.items as {invitee: {email: string}; tells: unknown}[];
+      expect(seen).toMatchObject({invitee: {kind: 'user', email: 'm•••@example.test'}, tells: {cancelled: true, noShow: false}});
+      expect((await who.get(`/site-api/bookings/admin/${id}`)).json.booking).toMatchObject({invitee: {email: 'm•••@example.test'}});
+    }
+  });
+
   describe('a refund owed', () => {
+    it('is told to the site owner too, who alone can send it back, unless they are the host', async () => {
+      await db.platformSetting.upsert({where: {id: 1}, create: {id: 1, ownerEmail: 'boss@example.test'}, update: {ownerEmail: 'boss@example.test'}});
+      await make();
+      const id = await booked();
+      await paid(id);
+      expect((await admin.post(`/site-api/bookings/admin/${id}/cancel`, {})).status).toBe(200);
+      expect(mailTo('sara@example.test', 'Cancelled')[0]!.text).toContain('Only the site owner can send the money back, so ask them.');
+      const [told, ...more] = mailTo('boss@example.test', 'Refund owed');
+      expect(told!.text).toContain('press Refund');
+      expect(more).toEqual([]);
+      await db.platformSetting.update({where: {id: 1}, data: {ownerEmail: 'Sara@example.test'}});
+      emails.length = 0;
+      const next = await booked();
+      await paid(next);
+      expect((await admin.post(`/site-api/bookings/admin/${next}/cancel`, {})).status).toBe(200);
+      expect(emails.filter(e => e.subject?.startsWith('Refund owed'))).toEqual([]);
+    });
+
     it('is counted, told to the client, and cleared once by staff', async () => {
       await make();
       const id = await booked();

@@ -41,6 +41,10 @@ type Answer = {
   };
   /** The buyer's own booking this pays for, when it pays for one. */
   booking: PaidBooking | null;
+  /** What else it pays for (a package, tickets, a payment link), while it is open. */
+  item: string | null;
+  /** It is over, unpaid: the page that sells it. */
+  back?: '/packages/' | '/events/';
 };
 
 const q = Astro.url.searchParams;
@@ -134,7 +138,7 @@ const words =
       };
 ---
 
-<Base site={site} viewer={viewer} title={t('checkout.title')} noindex bare={!language.plain} theme={language.plain ? undefined : themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
+<Base site={site} viewer={viewer} title={t('checkout.title')} noindex bare privacyUrl={settings?.settings.privacyUrl} theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="wrap narrow section">
     <TestModeBadge mode={checkout?.mode ?? null} t={t} />
     {
@@ -147,6 +151,7 @@ const words =
               <time datetime={booking.startsAt}>{when.date} · {when.time}</time> ({when.zone})
             </p>
           )}
+          {found?.item && <p class="lede"><strong>{found.item}</strong></p>}
           <p class="lede">{t('checkout.total', {amount: total})}</p>
           {booking && heldUntil && (
             <p class="notice">{beforeLink}<a href={`/book/${booking.appointment.slug}/`}>{t('outcome.another')}</a>{afterLink}</p>
@@ -193,7 +198,7 @@ const words =
             {letGoText[0]}<strong>{titleIn(booking.appointment, language.lang)}</strong>{letGoText[1]}<time datetime={booking.startsAt}>{when.date} · {when.time}</time>{letGoText[2]}
           </p>
           <p>
-            <a class="button" href={`/book/${booking.appointment.slug}/`}>{t('checkout.choose')}</a> <a href="/dashboard/my-bookings">{t('checkout.bookings')}</a>
+            <a class="button" href={`/book/${booking.appointment.slug}/`}>{t('checkout.choose')}</a> <a href={viewer.state === 'user' ? '/dashboard/my-bookings' : '/book/manage/'}>{t('checkout.bookings')}</a>
           </p>
         </>
       ) : (
@@ -201,7 +206,7 @@ const words =
           <h1>{message ? t('checkout.notOpen') : t('checkout.ended')}</h1>
           <p class="lede">{message ?? t('checkout.endedText')}</p>
           <p>
-            <a class="button" href="/">{t('page.backHome')}</a>
+            {found?.back ? <a class="button" href={found.back}>{t('checkout.goBack')}</a> : <a class="button" href="/">{t('page.backHome')}</a>}
           </p>
         </>
       )

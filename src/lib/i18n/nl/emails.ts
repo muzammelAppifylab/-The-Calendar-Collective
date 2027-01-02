@@ -23,6 +23,8 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'Telefoon: uw {@host} belt u.',
   'mail.join': 'Deelnemen: {link}',
   'mail.joinEmail': 'Deelnemen: gebruik de deelnamelink in uw bevestigingsmail.',
+  'mail.joinHere': 'Deelnemen: open uw boeking met de link in deze e-mail.',
+  'mail.openBooking': 'Uw boeking openen',
   'mail.joinLater': 'Deelnemen: online. Uw {@host} stuurt de deelnamelink vóór het begin.',
 
   'mail.confirmed.subject': 'Bevestigd: {title}',
@@ -52,7 +54,7 @@ export const emails: Same<typeof source> = {
   'mail.cancelled.subject': 'Geannuleerd: {title}',
   'mail.cancelled': 'Uw boeking voor {title} op {when} is geannuleerd.',
   'mail.cancelledByHost': 'Uw {@host} heeft uw boeking voor {title} op {when} geannuleerd.',
-  'mail.refund': 'U krijgt uw betaling terug.',
+  'mail.refund': 'U krijgt uw betaling terug. Dit kan een paar dagen duren.',
   'mail.fileCancels': 'Hebt u de boeking in uw agenda gezet? Het agendabestand in uw bevestigingsmail annuleert die nu.',
   'mail.tellGuests': 'We mailen uw {@guests} niet: geef het zelf aan hen door.',
   'mail.tellGuestsFile': 'We mailen uw {@guests} niet: geef het zelf aan hen door. Hun agendabestanden zijn ook bijgewerkt.',

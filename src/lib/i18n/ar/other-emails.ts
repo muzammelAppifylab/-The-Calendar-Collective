@@ -32,7 +32,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer.keep': 'نحتفظ لك به حتى {until}. افتح الصفحة أدناه لحجزه أو للخروج من قائمة الانتظار. بعد ذلك ينتقل إلى الشخص التالي.',
   'mail.offer.last': 'هذا هو عرضنا الأخير: بعده نزيلك من القائمة. يمكنك الانضمام إليها مجددًا من صفحة الحجز.',
   'mail.unfinished.subject': 'هل تكمل حجز {title}؟',
-  'mail.unfinished': 'بدأت حجز {title} ولم تكمله. بياناتك ما زالت محفوظة: اختر وقتًا وسيتم الحجز.',
+  'mail.unfinished': 'بدأت حجز {title} ولم تكمله. اسمك وبريدك الإلكتروني ما زالا مكتوبين. اختر وقتًا للمتابعة.',
   'mail.unfinished.once': 'هذه هي الرسالة الوحيدة بشأنه.',
   'mail.unfinished.open': 'اختر وقتًا',
 
@@ -49,7 +49,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.off.subject': 'أُلغيت تذكرتك: {title}',
   'mail.ticket.off': 'أُلغيت تذكرتك لـ{title}، {when}.',
   'mail.ticket.refunded': 'أُعيد إليك ما دفعته.',
-  'mail.ticket.refund': 'سيُرد إليك ما دفعته.',
+  'mail.ticket.refund': 'سيُرد إليك ما دفعته. قد يستغرق ذلك بضعة أيام.',
   'mail.ticket.surprise': 'إذا كان هذا مفاجئًا لك، فتواصل معنا.',
   'mail.ticket.late.subject': 'ستعود إليك دفعتك: {title}',
   'mail.ticket.late': 'وصلت دفعتك لـ{title}، {when}، متأخرة، فلم نتمكن من منحك تذكرة.',
@@ -60,5 +60,5 @@ export const otherEmails: Same<typeof source> = {
   'mail.event.soon': 'اقترب موعد {title}. نتطلع إلى رؤيتك.',
   'mail.event.off.subject': 'أُلغيت: {title}',
   'mail.event.off': 'أُلغيت {title}، {when}. نعتذر عن ذلك.',
-  'mail.event.refund': 'إذا كنت قد دفعت ثمن تذكرتك، فسيُرد إليك ما دفعته.',
+  'mail.event.refund': 'إذا كنت قد دفعت ثمن تذكرتك، فسيُرد إليك ما دفعته. قد يستغرق ذلك بضعة أيام.',
 };

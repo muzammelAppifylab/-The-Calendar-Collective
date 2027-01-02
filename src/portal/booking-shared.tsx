@@ -55,7 +55,7 @@ export function TypeTile({appointment, small}: {appointment: {id: number}; small
 /** Booking statuses: ONE map to tones and words (DESIGN-SYSTEM 6.8). */
 export const BOOKING_STATUS: Record<BookingStatus, {label: string; tone: Tone; data: string; icon: IconName}> = {
   CONFIRMED: {label: 'Confirmed', tone: 'success', data: 'confirmed', icon: 'check'},
-  PENDING_PAYMENT: {label: 'Pending payment', tone: 'warning', data: 'pending', icon: 'clock'},
+  PENDING_PAYMENT: {label: 'Unpaid', tone: 'warning', data: 'pending', icon: 'clock'},
   PENDING_APPROVAL: {label: 'Request', tone: 'warning', data: 'pending', icon: 'clock'},
   CANCELLED: {label: 'Cancelled', tone: 'neutral', data: 'cancelled', icon: 'x'},
   NO_SHOW: {label: 'No-show', tone: 'danger', data: 'no-show', icon: 'user-x'},
@@ -67,7 +67,6 @@ export function BookingStatusBadge({status, endsAt}: {status: BookingStatus; /**
   const over = status === 'CONFIRMED' && endsAt !== undefined && Date.parse(endsAt) <= Date.now();
   return (
     <span className="booking-status" data-status={info.data}>
-      <span className="booking-status-dot" aria-hidden="true" />
       <Icon name={info.icon} size={14} className="booking-status-icon" />
       {over ? 'Completed' : info.label}
     </span>
@@ -138,7 +137,7 @@ export function whenChip(start: string, end: string, now: number): {label: strin
 /** Who meets the client, on a service's card. */
 export const ASSIGNMENT_LABELS: Record<Assignment, string> = {
   SINGLE: 'One host',
-  ROUND_ROBIN: 'Round robin',
-  COLLECTIVE: 'Collective',
-  FIXED_ROTATING: 'Fixed host and round robin',
+  ROUND_ROBIN: 'Whoever is free next',
+  COLLECTIVE: 'Everybody together',
+  FIXED_ROTATING: 'One host plus whoever is free',
 };

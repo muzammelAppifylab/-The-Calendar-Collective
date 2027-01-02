@@ -17,6 +17,7 @@
  */
 import type {AwayNotice, Slot, SlotDay, SlotsAnswer} from './booking';
 import {showNobody} from './booking-ask';
+import {CLOCK, clockTag} from './i18n/dates';
 import {LANG_PARAM, languageOf} from './i18n/languages';
 import {isRtl, languageHeader, pageTag, SLOT, t, withNodes} from './i18n/page';
 import {LINK_HEADER} from './one-off-link';
@@ -203,19 +204,21 @@ export const timeOf = (instant: string, timeZone: string) => {
     return instant.slice(11, 16);
   }
 };
+/** The clock the emails and the server's pages have (`clockTag`), for a time that stands beside theirs. */
+export const mailTimeOf = (instant: string, timeZone: string) => new Intl.DateTimeFormat(clockTag(t), {...CLOCK, timeZone}).format(new Date(instant));
 /** "Thu 6 Nov, 10:30–11:00". */
-export const whenText = (start: string, end: string, timeZone: string) =>
-  t('when.short', {date: shortDate(dateIn(start, timeZone)), from: timeOf(start, timeZone), to: timeOf(end, timeZone)});
+export const whenText = (start: string, end: string, timeZone: string, time = timeOf) =>
+  t('when.short', {date: shortDate(dateIn(start, timeZone)), from: time(start, timeZone), to: time(end, timeZone)});
 /** "10:30–11:00". */
-const rangeText = (start: string, end: string, timeZone: string) => t('when.range', {from: timeOf(start, timeZone), to: timeOf(end, timeZone)});
+const rangeText = (start: string, end: string, timeZone: string, time = timeOf) => t('when.range', {from: time(start, timeZone), to: time(end, timeZone)});
 /** The confirmation's date ticket: "Nov" / "12" / "Thursday" / "10:30–11:00", in a zone. */
-export function ticketParts(start: string, end: string, timeZone: string) {
+export function ticketParts(start: string, end: string, timeZone: string, time = timeOf) {
   const d = toDate(dateIn(start, timeZone));
   return {
     month: fmt({month: 'short', timeZone: 'UTC'}).format(d),
     day: String(d.getUTCDate()),
     weekday: fmt({weekday: 'long', timeZone: 'UTC'}).format(d),
-    time: rangeText(start, end, timeZone),
+    time: rangeText(start, end, timeZone, time),
   };
 }
 /** "Tue 03": the times column header. */

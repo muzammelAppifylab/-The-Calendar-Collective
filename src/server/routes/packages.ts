@@ -57,6 +57,9 @@ const canSee = createMiddleware<{Variables: {viewer: Viewer}}>(async (c, next) =
 const minePackage = {id: true, name: true, visits: true, visitsLeft: true, expiresAt: true, refundedAt: true} as const;
 const mineOf = (p: Prisma.ClientPackageGetPayload<{select: typeof minePackage}>): MyPackage => ({id: p.id, name: p.name, visits: p.visits, left: p.visitsLeft, expiresAt: p.expiresAt.toISOString(), state: packageState(p)});
 
+/** A service a package is good for; one that isn't public has no link. */
+const serviceOf = (a: {title: string; texts: Prisma.JsonValue; slug: string; visibility: string}) => ({title: a.title, ...textsOf(a.texts, ['title']), slug: a.visibility === 'PUBLIC' ? a.slug : null});
+
 /** The viewer's own payment for a package; never says whether somebody else's exists. */
 const ownSale = (db: PrismaClient, userId: number, checkoutId: string | null) =>
   checkoutId ? db.sale.findFirst({where: {checkoutId, userId, kind: 'PACKAGE'}, select: {status: true, title: true, amountMinor: true, currency: true}}) : Promise.resolve(null);
@@ -162,7 +165,7 @@ export const packageRoutes = new Hono()
     const prices = await pricesNow(c, db, {need: rows.map(p => p.priceKey)});
     const items = rows.flatMap(({priceKey, services, ...p}): PackageOffer[] => {
       const price = prices.get(priceKey);
-      return price ? [{...p, validUnit: p.validUnit as ValidUnit, price, services: services.map(({appointment: a}) => ({title: a.title, ...textsOf(a.texts, ['title']), slug: a.visibility === 'PUBLIC' ? a.slug : null}))}] : [];
+      return price ? [{...p, validUnit: p.validUnit as ValidUnit, price, services: services.map(({appointment}) => serviceOf(appointment))}] : [];
     });
     return c.json({items});
   })
@@ -174,8 +177,11 @@ export const packageRoutes = new Hono()
     const slug = c.req.query('appointment');
     if (slug !== undefined) return c.json({usable: await packagesFor(db, me, slug.slice(0, 120))});
     // What ran out long ago isn't news any more.
-    const rows = await db.clientPackage.findMany({where: {userId: me, expiresAt: {gt: new Date(Date.now() - 90 * 86_400_000)}}, orderBy: {id: 'desc'}, take: 50, select: minePackage});
-    return c.json({items: rows.map(mineOf)});
+    const rows = await db.clientPackage.findMany({where: {userId: me, expiresAt: {gt: new Date(Date.now() - 90 * 86_400_000)}}, orderBy: {id: 'desc'}, take: 50, select: {...minePackage, appointmentIds: true}});
+    const items = rows.map(r => ({...mineOf(r), ids: r.appointmentIds}));
+    const ids = [...new Set(items.flatMap(p => (p.state === 'open' ? p.ids : [])))];
+    const services = ids.length ? await db.appointment.findMany({where: {id: {in: ids}, status: 'LIVE'}, select: {id: true, title: true, texts: true, slug: true, visibility: true}, orderBy: {id: 'asc'}, take: 500}) : [];
+    return c.json({items: items.map(({ids: own, ...p}): MyPackage => (p.state === 'open' ? {...p, services: services.filter(a => own.includes(a.id)).map(serviceOf)} : p))});
   })
 
   .get('/payment', withViewer, requireAuth, withDb, async c => {

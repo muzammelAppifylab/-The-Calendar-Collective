@@ -370,8 +370,8 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
     const rows = await list(owner);
     expect(rows).toHaveLength(10);
     expect(rows.every(c => c.company === 'Co')).toBe(true);
-    // An account's address is never copied beside its id.
-    expect(await db.contact.count({where: {userId: {not: null}, email: {not: null}}})).toBe(0);
+    // An account's address is never copied beside its id. (One the file brought first keeps its own when it is tied to the account.)
+    expect(await db.contact.count({where: {source: 'booking', userId: {not: null}, email: {not: null}}})).toBe(0);
   });
 
   it('booking from a contact: the address and number come from it without being shown, only for people one may book for', async () => {

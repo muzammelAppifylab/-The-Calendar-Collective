@@ -5,7 +5,7 @@ import {type FormEvent, Fragment, useEffect, useState} from 'react';
 import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminRow, type BookingAnswer, type BookingNeed, DATE_RE, type Utm} from '../../lib/booking';
 import {UTM_KEYS} from '../../lib/booking-page';
 import {CONTACT_LIMITS} from '../../lib/contacts';
-import {REFUND_HOW} from '../../lib/sales';
+import {refundHow} from '../../lib/sales';
 import {bookingApi} from '../booking-api';
 import {
   BOOKING_STATUS,
@@ -281,6 +281,7 @@ function useNow() {
  */
 export function Bookings() {
   const me = useMe();
+  const isOwner = Boolean(me.data?.viewer.platformOwner);
   const abilities = me.data?.abilities;
   const canManage = Boolean(abilities?.manageBookings || abilities?.manageOwnBookings);
   const queryClient = useQueryClient();
@@ -332,6 +333,12 @@ export function Bookings() {
     setCreating(true);
     void navigate({to: '/bookings', search: {}, replace: true});
   }, [params.new, navigate]);
+  // A link to one booking: open it, then drop `?booking=` for the same reason.
+  useEffect(() => {
+    if (!params.booking) return;
+    setViewing(params.booking);
+    void navigate({to: '/bookings', search: {}, replace: true});
+  }, [params.booking, navigate]);
   const [movingId, setMovingId] = useState<number | null>(null);
   const [correcting, setCorrecting] = useState<Row | null>(null);
   const [messaging, setMessaging] = useState<Row | null>(null);
@@ -378,8 +385,8 @@ export function Bookings() {
       title: `Cancel ${b.invitee.name}'s booking?`,
       body: (
         <>
-          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others, and the client is told if cancellation emails are on.`}
-          {refundNote(b) && ` ${refundNote(b)}`}
+          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others. ${b.tells.cancelled ? 'The client is told by email.' : `No email goes to the client (${b.invitee.email ? 'this service’s cancellation email is off' : 'they gave no address'}): tell them yourself.`}`}
+          {refundNote(b, isOwner) && ` ${refundNote(b, isOwner)}`}
           <span className="field">
             <label htmlFor="staff-cancel-reason">Reason (optional, the client sees it)</label>
             <textarea id="staff-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
@@ -400,7 +407,7 @@ export function Bookings() {
       title: 'Cancel the whole session?',
       body: (
         <>
-          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. Everyone booked on it is cancelled, and told if cancellation emails are on. The time can then be booked again: add time off if nobody is there.`}
+          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. Everyone booked on it is cancelled${b.appointment.group && !b.tells.cancelled && b.invitee.email ? '. No email goes to them (this service’s cancellation email is off): tell them yourself.' : ', and told by email if they gave an address.'} The time can then be booked again: add time off if nobody is there.`}
           {b.priceKey && ' Whoever has paid is owed a refund: send it back the way they paid.'}
           <span className="field">
             <label htmlFor="session-cancel-reason">Reason (optional, everyone sees it)</label>
@@ -420,7 +427,7 @@ export function Bookings() {
   const askNoShow = (b: Row) =>
     void confirm({
       title: `Mark ${b.invitee.name} as a no-show?`,
-      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. The client is told if no-show emails are on.`,
+      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. ${b.tells.noShow ? 'The client is told by email.' : 'No email goes to the client.'}`,
       confirmLabel: 'Mark as no-show',
       pendingLabel: 'Saving…',
       action: () => noShow.mutateAsync(b.id),
@@ -429,7 +436,7 @@ export function Bookings() {
   const askRefunded = (b: Row) =>
     void confirm({
       title: `Mark ${b.invitee.name}'s payment as refunded?`,
-      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. This only records it. ${b.due ? 'Give the money back the way they paid first.' : REFUND_HOW}`,
+      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. This only records it. ${b.due ? 'Give the money back the way they paid first.' : refundHow(isOwner)}`,
       confirmLabel: 'Mark as refunded',
       pendingLabel: 'Saving…',
       tone: 'primary',
@@ -480,57 +487,59 @@ export function Bookings() {
   const filtered = !calendar && Boolean(view.search || view.hostId || view.needs || view.date !== 'any');
   const rowError = startMeeting.error ?? resend.error ?? attended.error;
 
-  const actionsFor = (b: Row) => {
-    if (busyKey === b.id) return <IconButton icon="more" label={`Working on ${b.invitee.name}'s booking`} size="sm" pending />;
-    if (!canManage) return <IconButton icon="eye" size="sm" label={`View ${b.invitee.name}'s booking`} onClick={() => setViewing(b.id)} />;
+  /** What can be done about a booking now: the row's ⋯, and the open booking's "More" (`inside`), which goes on after the panel has closed. */
+  const menuOf = (b: Row, inside = false): MenuItem[] => {
     const started = new Date(b.startsAt).getTime() <= now;
     // An unpaid booking frees its seat by itself when the payment hold ends (the server refuses to cancel it).
     const cancellable = b.status === 'CONFIRMED' && new Date(b.endsAt).getTime() > now;
-    // The platform meeting opens from 15 minutes before the start until the end.
-    const live = b.platformMeeting && new Date(b.startsAt).getTime() - 15 * 60_000 <= now && new Date(b.endsAt).getTime() > now;
+    const live = isLive(b);
     const blockItem: MenuItem[] = abilities?.manageBookings && b.invitee.email && !b.erased ? [{label: 'Block this client', icon: 'ban', danger: true, onSelect: () => askBlock(b)}] : [];
+    const view: MenuItem[] = inside ? [] : [{label: 'View details', icon: 'eye', onSelect: () => setViewing(b.id)}];
+    const mail: MenuItem[] = b.invitee.email && b.status !== 'PENDING_PAYMENT' ? [{label: 'Email the client', icon: 'mail', onSelect: () => setMessaging(b)}] : [];
+    if (b.status === 'PENDING_APPROVAL') return [...view, ...mail, ...(blockItem.length ? ['separator' as const, ...blockItem] : [])];
+    return [
+      ...view,
+      ...(b.platformMeeting && cancellable ? [{label: live ? 'Start meeting' : 'Start meeting (from 15 min before)', icon: 'video', onSelect: () => startMeeting.mutate(b.id), disabled: !live} as MenuItem] : []),
+      // The open booking has a button of its own for it.
+      ...(cancellable && !inside ? [{label: abilities?.manageBookings || canPickHost ? 'Move or hand over' : 'Move', icon: 'calendar', onSelect: () => setMovingId(b.id)} as MenuItem] : []),
+      ...(cancellable && b.invitee.email ? [{label: 'Ask for a new time', icon: 'clock', onSelect: () => setAsking(b)} as MenuItem] : []),
+      ...(cancellable && PLACE_WORDS[b.location.kind] ? [{label: `Change the ${PLACE_WORDS[b.location.kind]!.label}`, icon: 'map-pin', onSelect: () => setPlacing(b)} as MenuItem] : []),
+      ...mail,
+      // A guest's address can be put right (an account's is its own); a link needs an address to go to.
+      ...(cancellable && b.invitee.email ? [{label: 'Send the link again', icon: 'mail', onSelect: () => resend.mutate(b)} as MenuItem] : []),
+      ...(cancellable && b.invitee.kind === 'guest'
+        ? [{label: b.invitee.email ? 'Correct the email' : 'Add an email', icon: 'pencil', onSelect: () => setCorrecting(b)} as MenuItem]
+        : []),
+      // Asked how they paid, in the booking.
+      ...(!inside && b.due && !b.due.paidAt && (b.status === 'CONFIRMED' || b.status === 'NO_SHOW') ? [{label: 'Mark as paid', icon: 'credit-card', onSelect: () => setViewing(b.id)} as MenuItem] : []),
+      ...(b.needsRefund ? [{label: 'Mark as refunded', icon: 'credit-card', onSelect: () => askRefunded(b)} as MenuItem] : []),
+      ...(b.status === 'NO_SHOW' ? [{label: 'Undo the no-show', icon: 'check-circle', onSelect: () => attended.mutate(b)} as MenuItem] : []),
+      ...(b.status === 'CONFIRMED' && started ? [{label: 'Mark no-show', icon: 'user-x', onSelect: () => askNoShow(b)} as MenuItem] : []),
+      ...(cancellable ? ['separator' as const, {label: 'Cancel booking', icon: 'x', danger: true, onSelect: () => askCancel(b)} as MenuItem] : []),
+      ...(b.appointment.group && cancellable ? [{label: 'Cancel the whole session', icon: 'ban', danger: true, onSelect: () => askCancelSession(b)} as MenuItem] : []),
+      ...(blockItem.length ? ['separator' as const, ...blockItem] : []),
+      // Everybody else is erased from their contact; without an address they have none.
+      ...(abilities?.manageBookings && b.invitee.kind === 'guest' && !b.invitee.email && !b.erased
+        ? [{label: 'Erase details', icon: 'trash', danger: true, onSelect: () => erase({id: `g${b.id}`, name: b.invitee.name, only: true}), disabled: cancellable} as MenuItem]
+        : []),
+    ];
+  };
+  // The platform meeting opens from 15 minutes before the start until the end.
+  const isLive = (b: Row) => b.platformMeeting && new Date(b.startsAt).getTime() - 15 * 60_000 <= now && new Date(b.endsAt).getTime() > now;
+  const actionsFor = (b: Row) => {
+    if (busyKey === b.id) return <IconButton icon="more" label={`Working on ${b.invitee.name}'s booking`} size="sm" pending />;
+    if (!canManage) return <IconButton icon="eye" size="sm" label={`View ${b.invitee.name}'s booking`} onClick={() => setViewing(b.id)} />;
+    const live = isLive(b);
     if (b.status === 'PENDING_APPROVAL') {
       return (
         <>
           <Button size="sm" onClick={() => setViewing(b.id)} aria-label={`Answer ${b.invitee.name}'s request`}>
             Answer
           </Button>
-          <Menu
-            label={`Actions for ${b.invitee.name}'s request`}
-            items={[
-              {label: 'View details', icon: 'eye', onSelect: () => setViewing(b.id)},
-              ...(b.invitee.email ? [{label: 'Email the client', icon: 'mail', onSelect: () => setMessaging(b)} as MenuItem] : []),
-              ...(blockItem.length ? ['separator' as const, ...blockItem] : []),
-            ]}
-          />
+          <Menu label={`Actions for ${b.invitee.name}'s request`} items={menuOf(b)} />
         </>
       );
     }
-    const items: MenuItem[] = [
-      {label: 'View details', icon: 'eye', onSelect: () => setViewing(b.id)},
-      ...(b.platformMeeting ? [{label: 'Start meeting', icon: 'video', onSelect: () => startMeeting.mutate(b.id), disabled: !live} as MenuItem] : []),
-      {label: abilities?.manageBookings || canPickHost ? 'Move or hand over' : 'Move', icon: 'calendar', onSelect: () => setMovingId(b.id), disabled: !cancellable},
-      ...(cancellable && b.invitee.email ? [{label: 'Ask for a new time', icon: 'clock', onSelect: () => setAsking(b)} as MenuItem] : []),
-      ...(cancellable && PLACE_WORDS[b.location.kind] ? [{label: `Change the ${PLACE_WORDS[b.location.kind]!.label}`, icon: 'map-pin', onSelect: () => setPlacing(b)} as MenuItem] : []),
-      ...(b.invitee.email && b.status !== 'PENDING_PAYMENT' ? [{label: 'Email the client', icon: 'mail', onSelect: () => setMessaging(b)} as MenuItem] : []),
-      // A guest's address can be put right (an account's is its own); a link needs an address to go to.
-      ...(b.invitee.email ? [{label: 'Send the link again', icon: 'mail', onSelect: () => resend.mutate(b), disabled: !cancellable} as MenuItem] : []),
-      ...(b.invitee.kind === 'guest'
-        ? [{label: b.invitee.email ? 'Correct the email' : 'Add an email', icon: 'pencil', onSelect: () => setCorrecting(b), disabled: !cancellable} as MenuItem]
-        : []),
-      ...(b.needsRefund ? [{label: 'Mark as refunded', icon: 'credit-card', onSelect: () => askRefunded(b)} as MenuItem] : []),
-      b.status === 'NO_SHOW'
-        ? {label: 'Undo the no-show', icon: 'check-circle', onSelect: () => attended.mutate(b)}
-        : {label: 'Mark no-show', icon: 'user-x', onSelect: () => askNoShow(b), disabled: b.status !== 'CONFIRMED' || !started},
-      'separator',
-      {label: 'Cancel booking', icon: 'x', danger: true, onSelect: () => askCancel(b), disabled: !cancellable},
-      ...(b.appointment.group && cancellable ? [{label: 'Cancel the whole session', icon: 'ban', danger: true, onSelect: () => askCancelSession(b)} as MenuItem] : []),
-      ...blockItem,
-      // Everybody else is erased from their contact; without an address they have none.
-      ...(abilities?.manageBookings && b.invitee.kind === 'guest' && !b.invitee.email && !b.erased
-        ? [{label: 'Erase details', icon: 'trash', danger: true, onSelect: () => erase({id: `g${b.id}`, name: b.invitee.name, only: true}), disabled: cancellable} as MenuItem]
-        : []),
-    ];
     return (
       <>
         {live && (
@@ -538,9 +547,15 @@ export function Bookings() {
             Start meeting
           </Button>
         )}
-        <Menu label={`Actions for ${b.invitee.name}'s booking`} disabled={busyKey !== null} items={items} />
+        <Menu label={`Actions for ${b.invitee.name}'s booking`} disabled={busyKey !== null} items={menuOf(b)} />
       </>
     );
+  };
+
+  /** The same actions in the open booking: the panel closes first, then their own box opens. */
+  const insideMenu = (b: Row): MenuItem[] => {
+    const items = menuOf(b, true).map(item => (item === 'separator' ? item : {...item, onSelect: () => (setViewing(null), item.onSelect())}));
+    return items[0] === 'separator' ? items.slice(1) : items;
   };
 
   /** Under the time: the Join link (the host's own link, confirmed) or the address / number / place the guest chose. */
@@ -881,6 +896,7 @@ export function Bookings() {
         footer={
           <>
             <CloseButton />
+            {d && canManage && busyKey === null && insideMenu(d).length > 0 && <Menu label={`Actions for ${d.invitee.name}'s booking`} trigger={<>More <Icon name="chevron-down" size={16} /></>} items={insideMenu(d)} />}
             {/* The way to move a booking without dragging it on the calendar. */}
             {d && canManage && d.canEditNote && d.status === 'CONFIRMED' && Date.parse(d.endsAt) > Date.now() && (
               <Button
@@ -924,7 +940,7 @@ export function Bookings() {
                 {label: 'Status', value: <BookingStatusBadge status={d.status} endsAt={d.endsAt} />},
                 ...(d.attending ? [{label: 'Coming?', value: 'Yes, they said so in the reminder.'}] : []),
                 {label: 'Payment', value: paymentOf(d)},
-                ...(d.needsRefund ? [{label: 'Refund', value: `Refund owed. ${d.due ? 'Give it back the way they paid.' : REFUND_HOW} Then mark it as refunded.`}] : []),
+                ...(d.needsRefund ? [{label: 'Refund', value: `Refund owed. ${d.due ? 'Give it back the way they paid, then mark it as refunded.' : `${refundHow(isOwner)} Still here after that? Mark it as refunded.`}`}] : []),
                 ...(d.partRefund ? [{label: 'Given back', value: `${formatMoney(d.partRefund.amountMinor, d.partRefund.currency)} of what they paid`}] : []),
                 ...(d.refundedAt ? [{label: 'Refunded', value: when(d.refundedAt)}] : []),
                 ...(d.moveAsked ? [{label: 'New time', value: 'The client was asked to choose one, and hasn’t yet.'}] : []),

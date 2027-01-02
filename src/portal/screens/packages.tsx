@@ -3,6 +3,7 @@ import {useEffect, useState} from 'react';
 
 import {rules} from '../../lib/rules';
 import {type BoughtPackage, ENTRY_WORDS, PACKAGE_WORDS, type PackageAdmin, type PackageInput, type PackageState, SALE_LIMITS as L, type ValidUnit, validText, visitsText} from '../../lib/sales';
+import {AddPrice} from '../add-price';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {formatWhen, localDateKey} from '../booking-shared';
@@ -85,7 +86,7 @@ function PackageDrawer({open, editing, onClose}: {open: boolean; editing: Packag
         <Field id="f-visits" label="Visits" error={form.error('visits')}>
           <input {...form.field('visits')} inputMode="numeric" maxLength={3} disabled={locked} />
         </Field>
-        <Field id="f-priceKey" label="Price of the whole package" hint="One of the prices on the Set up tab." error={form.error('priceKey')}>
+        <Field id="f-priceKey" label="Price of the whole package" hint={<AddPrice onLeave={onClose} />} error={form.error('priceKey')}>
           <PriceSelect {...form.field('priceKey')} />
         </Field>
         <div className="form-grid">

@@ -19,6 +19,7 @@ import {themeAttr} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
+import {listPrices} from '../../server/list-prices';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -44,6 +45,7 @@ const bio = host?.bio
   .map(p => p.trim())
   .filter(Boolean)
   .slice(0, 6) ?? [];
+const prices = await listPrices(Astro.request, Astro.url, host?.appointments ?? []);
 // No script of this page says anything.
 const language = pageLanguage(Astro.request, contact?.settings, null, []);
 const {t} = language;
@@ -73,7 +75,7 @@ const description = host
               </div>
             )}
 
-            <ServiceList title={language.own('host.list')} items={host.appointments} t={t} />
+            <ServiceList title={language.own('host.list')} items={host.appointments} t={t} prices={prices} />
           </div>
         </div>
       </main>

@@ -73,6 +73,12 @@ describe.skipIf(!DATABASE_URL)('finding things by name (integration, real Postgr
     expect((await admin.get('/site-api/people?name=%25')).json.users).toEqual([]);
     expect((await admin.get('/site-api/people?name=rahm&status=suspended')).json.users).toEqual([]);
     expect((await admin.get('/site-api/people?name=')).status).toBe(422);
+    // Staff only: whoever has a role beside the one every client gets; no name needed.
+    const staff = (await admin.get('/site-api/people?name=&staff=1')).json.users as {name: string; roles: string[]}[];
+    expect(staff.length).toBeGreaterThan(1);
+    expect(staff.map(u => u.name)).not.toContain('Nadia Rahman');
+    expect((await admin.get('/site-api/people?name=rahm&staff=1')).json.users).toEqual([]);
+    expect((await member.get('/site-api/people?name=&staff=1')).status).toBe(403);
     expect((await admin.get(`/site-api/people?name=${'a'.repeat(81)}`)).status).toBe(422);
   });
 
@@ -95,6 +101,16 @@ describe.skipIf(!DATABASE_URL)('finding things by name (integration, real Postgr
     // A host reads only what is on their own clients.
     expect((await host.get(path)).json.items).toEqual(['Acme Ltd']);
     expect((await admin.get('/site-api/contacts/company-names?search=%25')).json.items).toEqual([]);
+    // From an address's domain: the usual one there, of the people one may see. Free mail says nothing.
+    await db.contact.createMany({data: [{email: 'dee@example.test', company: 'acme labs', source: 'manual'}, {email: 'eva@gmail.com', company: 'Eva & Co', source: 'manual'}, {email: 'fay@sub.example.test', company: 'Other', source: 'manual'}]});
+    const at = async (who: Browser, domain: string) => (await who.get(`/site-api/contacts/company-names?domain=${domain}`)).json.items;
+    await db.contact.update({where: {email: 'ben@example.test'}, data: {company: 'Acme Labs'}});
+    expect(((await at(admin, 'example.test')) as string[]).map(c => c.toLowerCase())).toEqual(['acme labs']);
+    expect(await at(host, 'Example.test')).toEqual(['Acme Ltd']);
+    expect(await at(admin, 'gmail.com')).toEqual([]);
+    expect(await at(admin, 'nobody.test')).toEqual([]);
+    expect((await member.get('/site-api/contacts/company-names?domain=example.test')).status).toBe(403);
+    expect((await admin.get('/site-api/contacts/company-names?domain=a%40b.test')).status).toBe(422);
     expect((await admin.get('/site-api/contacts/company-names?search=%20')).status).toBe(422);
     expect((await admin.get(`/site-api/contacts/company-names?search=${'a'.repeat(121)}`)).status).toBe(422);
   });

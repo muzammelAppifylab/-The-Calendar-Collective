@@ -18,6 +18,7 @@ import {initials} from '../../lib/format';
 import type {PublicTeam} from '../../lib/groups';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
+import {listPrices} from '../../server/list-prices';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -43,6 +44,7 @@ const text = team?.text
   .map(p => p.trim())
   .filter(Boolean)
   .slice(0, 6) ?? [];
+const prices = await listPrices(Astro.request, Astro.url, team?.appointments ?? []);
 // No script of this page says anything.
 const language = pageLanguage(Astro.request, contact?.settings, null, []);
 const {t} = language;
@@ -89,7 +91,7 @@ const description = team
               </section>
             )}
 
-            <ServiceList title={language.own('host.list')} items={team.appointments} t={t} />
+            <ServiceList title={language.own('host.list')} items={team.appointments} t={t} prices={prices} />
           </div>
         </div>
       </main>

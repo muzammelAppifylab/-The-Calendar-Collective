@@ -43,8 +43,18 @@ export function RepeatField({value, onChange, why, windowDays, maxUpcoming, erro
 /** The ids kept in the form's `combos` ("3,8"), of those there are to choose from. */
 export const combosOf = (value: string, choices: readonly ComboChoice[]): number[] => value.split(',').map(Number).filter(id => choices.some(c => c.id === id));
 
+/** Why clients aren't offered this one with the service in the form (the server's rule: `extrasOf`); undefined = they are. */
+const notOffered = (c: ComboChoice, signIn: boolean): string | undefined =>
+  c.asks
+    ? 'Clients can’t add it: it waits for your approval.'
+    : c.requireAccount !== signIn
+      ? `Clients can’t add it: “Clients sign in to book” is ${c.requireAccount ? 'on' : 'off'} there and ${signIn ? 'on' : 'off'} here.`
+      : c.live
+        ? undefined
+        : 'A draft: clients see it here once it is published.';
+
 /** "Can be combined with": the host's other services a client may add, done right after this one. */
-export function ComboField({value, onChange, why, choices, error}: {value: string; onChange: (value: string) => void; why: string | null; choices: readonly ComboChoice[]; error?: string}) {
+export function ComboField({value, onChange, why, signIn, choices, error}: {value: string; onChange: (value: string) => void; why: string | null; signIn: boolean; choices: readonly ComboChoice[]; error?: string}) {
   const chosen = combosOf(value, choices);
   // Nothing to combine it with: nothing to ask.
   if (!choices.length) return null;
@@ -58,9 +68,9 @@ export function ComboField({value, onChange, why, choices, error}: {value: strin
         <Checkbox
           key={c.id}
           label={`${c.title}, ${durationText(c.durationMin)}`}
-          description={c.live ? undefined : 'A draft: clients see it here once it is published.'}
+          description={notOffered(c, signIn)}
           checked={chosen.includes(c.id)}
-          disabled={!chosen.includes(c.id) && chosen.length >= COMBOS_MAX}
+          disabled={!chosen.includes(c.id) && (chosen.length >= COMBOS_MAX || c.asks || c.requireAccount !== signIn)}
           onChange={on => onChange((on ? [...chosen, c.id] : chosen.filter(id => id !== c.id)).join())}
         />
       ))}

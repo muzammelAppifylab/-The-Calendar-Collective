@@ -32,7 +32,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer.keep': 'Nous vous le gardons jusqu’au {until}. Ouvrez la page ci-dessous pour le réserver ou pour quitter la liste d’attente. Ensuite, il sera proposé à la personne suivante.',
   'mail.offer.last': 'C’est notre dernière proposition : ensuite, nous vous retirons de la liste. Vous pourrez vous y réinscrire sur la page de réservation.',
   'mail.unfinished.subject': 'Terminer votre réservation : {title}',
-  'mail.unfinished': 'Vous avez commencé à réserver {title}, sans aller jusqu’au bout. Vos coordonnées sont toujours là : choisissez un créneau et c’est réservé.',
+  'mail.unfinished': 'Vous avez commencé à réserver {title}, sans aller jusqu’au bout. Votre nom et votre e-mail sont déjà remplis. Choisissez un créneau pour continuer.',
   'mail.unfinished.once': 'C’est le seul e-mail que vous recevrez à ce sujet.',
   'mail.unfinished.open': 'Choisir un créneau',
 
@@ -49,7 +49,7 @@ export const otherEmails: Same<typeof source> = {
   'mail.ticket.off.subject': 'Votre billet a été annulé : {title}',
   'mail.ticket.off': 'Votre billet pour {title} a été annulé. Date de l’événement : {when}.',
   'mail.ticket.refunded': 'Votre paiement a été remboursé.',
-  'mail.ticket.refund': 'Votre paiement vous sera remboursé.',
+  'mail.ticket.refund': 'Votre paiement vous sera remboursé. Cela peut prendre quelques jours.',
   'mail.ticket.surprise': 'Si vous ne vous y attendiez pas, contactez-nous.',
   'mail.ticket.late.subject': 'Votre paiement vous sera remboursé : {title}',
   'mail.ticket.late': 'Votre paiement pour {title} est arrivé trop tard : nous n’avons pas pu vous attribuer de billet. Date de l’événement : {when}.',
@@ -60,5 +60,5 @@ export const otherEmails: Same<typeof source> = {
   'mail.event.soon': 'L’événement {title} approche. Nous avons hâte de vous voir.',
   'mail.event.off.subject': 'Annulé : {title}',
   'mail.event.off': 'L’événement {title} est annulé. Date prévue : {when}. Nous en sommes désolés.',
-  'mail.event.refund': 'Si vous avez payé votre billet, votre paiement vous sera remboursé.',
+  'mail.event.refund': 'Si vous avez payé votre billet, votre paiement vous sera remboursé. Cela peut prendre quelques jours.',
 };

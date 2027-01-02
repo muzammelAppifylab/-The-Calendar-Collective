@@ -1,11 +1,11 @@
 import {LANG_PARAM, SOURCE} from '../lib/i18n/languages';
-import {SiteKeyMissing} from '../platform/api';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {baseUrl, noticeHtml, RETRY, siteLink} from './booking-notices';
 import {bookingLanguage, type ClientLanguage} from './client-language';
 import {sayYes, stopYes} from './consents';
 import {filled} from './email-values';
+import {skippedHere} from './no-site-key';
 import {loadBookingSettings} from './routes/booking-settings';
 import {refHolds, refId, signedRef} from './signed-ref';
 import {titleIn} from '../lib/own-texts';
@@ -109,7 +109,7 @@ async function sendOne(db: PrismaClient, row: Due, {lang, t}: ClientLanguage): P
     if (!sent.ok) console.warn(`[news] unfinished booking ${row.id} not emailed: ${sent.problem}`);
     return sent.ok || !RETRY.has(sent.problem);
   } catch (error) {
-    if (error instanceof SiteKeyMissing) return true;
+    if (skippedHere(error)) return true;
     console.warn(`[news] unfinished booking ${row.id}: ${(error as Error).message}`.slice(0, 200));
     return false;
   }

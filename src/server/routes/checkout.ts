@@ -259,8 +259,13 @@ export const checkoutRoutes = new Hono()
     const buyer = {id: viewer.state === 'user' ? viewer.id : null, email: viewer.email, claimed: await claimedBooking(c)};
     const db = buyer.id || buyer.claimed ? getDb() : null;
     const booking = db ? await paidBookingFor(db, {checkoutId: checkout.id}, buyer) : null;
+    // A package, an event's tickets, a payment link: the name of it, for its own buyer (a payment link has none).
+    const sale = booking || checkout.status !== 'open' ? null : await getDb()?.sale.findUnique({where: {checkoutId: checkout.id}, select: {title: true, userId: true}});
+    // It is over, unpaid: where what it was for can be bought again. Which kind it was says nothing about its buyer.
+    const over = booking || checkout.status === 'open' || checkout.status === 'paid' ? null : await getDb()?.sale.findUnique({where: {checkoutId: checkout.id}, select: {kind: true}});
+    const back = over?.kind === 'PACKAGE' ? '/packages/' : over?.kind === 'EVENT' ? '/events/' : null;
     c.header('Cache-Control', 'private, no-store');
-    return c.json({checkout: publicCheckout(checkout), booking});
+    return c.json({checkout: publicCheckout(checkout), booking, item: sale && (sale.userId === null || sale.userId === buyer.id) ? sale.title : null, ...(back ? {back} : {})});
   });
 
 const memberSelect = {

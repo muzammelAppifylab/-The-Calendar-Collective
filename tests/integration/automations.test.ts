@@ -127,11 +127,11 @@ describe.skipIf(!DATABASE_URL)('automations (integration, real Postgres)', () =>
     await makeDue();
     const run = await runEffectsJob(db, {});
     expect(run.notices).toMatchObject({sent: 2, settled: 0, retrying: 0});
-    const join = 'Join: use the Join link in your confirmation email.';
+    const join = 'Join: open the booking in your dashboard and press Start meeting.';
     const toGuest = emails.filter(e => e.to === 'maria@example.test' && e.subject === 'Reminder: Intro call');
     expect(toGuest).toHaveLength(1);
-    // Word for word what `booking-reminders` sent (before step 2.2).
-    expect(toGuest[0]!.text).toBe(['Hi Maria Lopez,', '', 'A reminder of your booking: Intro call.', `When: ${formatWhen(booking.startsAt, 'Europe/London')}`, join].join('\n'));
+    // The words `booking-reminders` sent (before step 2.2), and the link their confirmation has: it still works.
+    expect(toGuest[0]!.text).toBe(['Hi Maria Lopez,', '', 'A reminder of your booking: Intro call.', `When: ${formatWhen(booking.startsAt, 'Europe/London')}`, 'Join: open your booking with the link in this email.', '', `Open your booking: ${PLATFORM}/book/manage/${tokenOf('maria@example.test')}/`].join('\n'));
     const toHost = emails.filter(e => e.to === 'host@example.test' && e.subject === 'Reminder: Intro call with Maria Lopez');
     expect(toHost).toHaveLength(1);
     expect(toHost[0]!.text).toBe(['Intro call with Maria Lopez', `When: ${formatWhen(booking.startsAt, 'UTC')}`, join, '', `${PLATFORM}/dashboard/bookings`].join('\n'));
@@ -144,6 +144,25 @@ describe.skipIf(!DATABASE_URL)('automations (integration, real Postgres)', () =>
     expect(await syncNotices(db, loaded)).toEqual({armed: 0, cancelled: 0});
     expect((await runEffectsJob(db, {})).notices.sent).toBe(0);
     expect(emails.filter(e => e.subject?.startsWith('Reminder'))).toHaveLength(2);
+  });
+
+  it('a reminder that asks “Are you coming?” links to the booking too; a follow-up and a fixed address never do', async () => {
+    expect((await admin.post('/site-api/appointments/manage', appointment())).status).toBe(201);
+    expect((await admin.post('/site-api/automations', rule({trigger: 'before_start', offsetMin: 60, subject: 'Soon', body: 'See you {{when}}.', askAttending: true}))).status).toBe(201);
+    expect((await admin.post('/site-api/automations', rule({trigger: 'ended', offsetMin: 0, subject: 'Thanks', body: 'Thanks.'}))).status).toBe(201);
+    expect((await new Browser(app, '198.51.100.3').post('/site-api/bookings', guest())).status).toBe(201);
+    const token = tokenOf('maria@example.test');
+    const {id} = await bookingOf('maria@example.test');
+    await db.bookingNotice.updateMany({where: {bookingId: id, rule: {trigger: 'before_start'}}, data: {dueAt: new Date(Date.now() - 1000)}});
+    await runEffectsJob(db, {});
+    const text = emails.find(e => e.subject === 'Soon')!.text!;
+    expect(text).toMatch(new RegExp(`Yes, I’m coming: ${PLATFORM}/book/coming/${id}\\.[\\w-]{43}/`));
+    expect(text).toContain(`Open your booking: ${PLATFORM}/book/manage/${token}/`);
+    await db.booking.update({where: {id}, data: {startsAt: new Date(Date.now() - 7200_000), endsAt: new Date(Date.now() - 3600_000)}});
+    await db.bookingNotice.updateMany({where: {bookingId: id, status: 'pending'}, data: {dueAt: new Date(Date.now() - 1000), armedFor: (await bookingOf('maria@example.test')).startsAt}});
+    await runEffectsJob(db, {});
+    const after = emails.find(e => e.subject === 'Thanks')!;
+    expect(after.text).not.toMatch(/book\/manage/);
   });
 
   it('a reschedule moves the notices (a sent reminder goes again for the new start); a cancel cancels them', async () => {

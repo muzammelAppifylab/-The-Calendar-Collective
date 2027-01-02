@@ -24,10 +24,10 @@ export async function askOwnerForPrice(
       // The same request again on the same day: one email.
       key: `price-ask-${from.id}-${(await sha256Hex(JSON.stringify([price.name, amount, price.note]))).slice(0, 16)}-${new Date().toISOString().slice(0, 10)}`,
       text: [
-        '{{asker}} asks you to add a price to your booking site.',
+        '{{asker}} asks you for a price on your booking site.',
         'Name: {{price}}\nAmount: {{amount}}',
         ...(price.note ? ['{{note}}'] : []),
-        'Only you can add it. Open the dashboard where you manage this site: Payments, then Products, then Add product, and choose One-time. It then shows in every service, under Payment.',
+        'Only you can do that. Open the dashboard where you manage this site: Payments, then Products, then Add product, and choose One-time. It then shows in every service, under Payment. A price never changes its amount: for a new amount, add a new price, then archive the old one.',
       ].join('\n\n'),
       template: {ref: 'price-ask', variables: {asker: hostNameFor(from.name) ?? 'Somebody on your team', price: price.name, amount, ...(price.note ? {note: price.note} : {})}},
     });

@@ -88,7 +88,7 @@ export function MyBookings() {
       }).then(ok => ok && toast.success(`${b.appointment.title} is let go.`));
       return;
     }
-    const refund = b.refund === 'if_cancelled' ? ' Your payment will be refunded.' : '';
+    const refund = b.refund === 'if_cancelled' ? ' Your payment will be refunded. This can take a few days.' : '';
     if (b.status === 'PENDING_APPROVAL') {
       void confirm({
         title: `Take back your request for ${b.appointment.title}?`,
@@ -123,7 +123,7 @@ export function MyBookings() {
     <>
       <PageHeader
         title="Your bookings"
-        description="The times you booked while signed in."
+        description={<>Booked without signing in? <a href="/book/manage/">Find your booking</a></>}
         actions={
           rows?.length ? (
             <a className={buttonClass()} href="/services/">
@@ -170,7 +170,7 @@ export function MyBookings() {
                   <span className="list-row-sub num">{`${formatDay(b.startsAt)}, ${formatTimeRange(b.startsAt, b.endsAt)}${b.host ? ` · With ${b.host}` : ''} · ${whereOf(b)}`}</span>
                 </span>
                 <BookingStatusBadge status={b.status} endsAt={b.endsAt} />
-                {b.refund === 'owed' && <Badge tone="warning">Refund on its way</Badge>}
+                {b.refund === 'owed' && <Badge tone="warning">Refund to come</Badge>}
                 {b.refund === 'sent' && <Badge>Refunded</Badge>}
                 {closed(b) && <span className="muted">{b.canChange || !(b.allowCancel || b.allowMove) ? 'Contact the host to change it' : 'Too late to change online'}</span>}
                 {joinable(b) && (
@@ -189,9 +189,14 @@ export function MyBookings() {
                     {b.moveAsked ? 'Choose a new time' : 'Move'}
                   </Button>
                 )}
+                {b.payPath && (
+                  <a className={buttonClass({size: 'sm'})} href={b.payPath} aria-label={`Finish paying for ${b.appointment.title}`}>
+                    Finish paying
+                  </a>
+                )}
                 {cancellable(b) && (
                   <Button variant="secondary" size="sm" onClick={() => askCancel(b)} disabled={cancel.isPending && cancel.variables?.id === b.id}>
-                    {b.status === 'PENDING_APPROVAL' ? 'Take back' : 'Cancel'}
+                    {b.status === 'PENDING_APPROVAL' ? 'Take back' : b.status === 'PENDING_PAYMENT' ? 'Let it go' : 'Cancel'}
                   </Button>
                 )}
               </li>

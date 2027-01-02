@@ -346,9 +346,10 @@ export function Switch({
   return (
     <div className="switch-row">
       <span className="switch-text">
-        <span className="switch-label" id={`${id}-label`}>
+        {/* A label: pressing the words turns it too, not only the small knob. */}
+        <label className="switch-label" id={`${id}-label`} htmlFor={id}>
           {label}
-        </span>
+        </label>
         {description && (
           <span className="switch-description" id={`${id}-description`}>
             {description}
@@ -357,6 +358,7 @@ export function Switch({
       </span>
       <button
         type="button"
+        id={id}
         role="switch"
         className="switch"
         aria-checked={checked}

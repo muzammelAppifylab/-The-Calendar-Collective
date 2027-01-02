@@ -1,10 +1,10 @@
 import {Hono} from 'hono';
 
-import {type Assignment, BOOKING_LIMITS as L, isLocationKind} from '../../lib/booking';
-import {isPriced, keepOffered, type LengthPrice} from '../../lib/prices';
+import {type Assignment, isLocationKind} from '../../lib/booking';
 import {type ServiceListItem, SERVICES_MAX} from '../../lib/services';
 import type {Prisma} from '../../generated/prisma/client';
 import {withDb} from '../../platform/guards';
+import {type PriceRow, pricesIn} from '../listed-services';
 import {legacyLocation} from '../locations';
 import {hostNameFor} from '../owner-address';
 import {durationsOf} from './appointments';
@@ -25,7 +25,7 @@ import {listTexts} from '../../lib/own-texts';
  * appointment's own rows by its id (appointment_hosts, appointment_locations, appointment_prices, appointment_length_prices).
  */
 
-type ServiceRow = {
+type ServiceRow = PriceRow & {
   slug: string;
   title: string;
   texts: Prisma.JsonValue;
@@ -36,8 +36,6 @@ type ServiceRow = {
   capacity: number;
   assignment: Assignment;
   hosts: string[] | null;
-  priceKeys: string[] | null;
-  lengthPrices: LengthPrice[] | null;
   /** Its locations' kinds in order; null when it has none (saved between Migrate and Deploy): `legacy`. */
   locationKinds: string[] | null;
   legacyKind: string;
@@ -70,9 +68,7 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
     ORDER BY a."position", a."id"
     LIMIT ${SERVICES_MAX}`;
   const services = rows.map((a): ServiceListItem => {
-    const priceKeys = (a.priceKeys ?? []).slice(0, L.priceKeys);
     const durationOptions = durationsOf(a);
-    const lengthPrices = keepOffered(a.lengthPrices ?? [], durationOptions);
     return {
       slug: a.slug,
       title: a.title,
@@ -86,9 +82,7 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
       capacity: a.capacity,
       assignment: a.assignment,
       hosts: (a.hosts ?? []).filter(name => hostNameFor(name)),
-      priceKeys,
-      lengthPrices,
-      free: !isPriced({priceKeys, lengthPrices}),
+      ...pricesIn(a, durationOptions),
     };
   });
   return c.json({services});

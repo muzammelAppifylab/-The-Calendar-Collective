@@ -4,6 +4,8 @@ import {useState} from 'react';
 
 import {api, read} from '../api';
 import {INVITE_KEY} from '../../lib/invite';
+import {logout} from '../../platform/browser';
+import {useMe} from '../shared';
 import {Button, buttonClass, Card, EmptyState, Notice} from '../ui';
 
 /**
@@ -38,6 +40,8 @@ function forgetInvite() {
 export function Invite() {
   const queryClient = useQueryClient();
   const [token] = useState(inviteToken);
+  const email = useMe().data?.viewer.email;
+  const [leaving, setLeaving] = useState(false);
   const accept = useMutation({
     mutationFn: () => read<{role: {slug: string; name: string}}>(api['role-access'].invites.accept.$post({json: {token}})),
     onSuccess: async () => {
@@ -68,15 +72,30 @@ export function Invite() {
           </Notice>
         ) : (
           <div className="form-stack">
-            <p>You have been invited to join the team on this site. Accept with the account you are signed in to: its email must be the one the invitation was made for.</p>
+            <p>
+              You have been invited to join the team on this site. {email ? <>You are signed in as <strong>{email}</strong>: that must be the address the invitation was made for.</> : 'Accept with the account the invitation was made for.'}
+            </p>
             {accept.error && (
               <Notice tone="danger" title="Could not accept">
                 {accept.error.message}
               </Notice>
             )}
-            <div>
+            <div className="form-actions">
               <Button icon="check-circle" pending={accept.isPending} pendingLabel="Accepting…" onClick={() => accept.mutate()}>
                 Accept invitation
+              </Button>
+              {/* The page comes back signed out, with the invitation kept, and offers to sign in. */}
+              <Button
+                variant="secondary"
+                icon="log-out"
+                pending={leaving}
+                pendingLabel="Signing out…"
+                disabled={accept.isPending}
+                onClick={() => {
+                  setLeaving(true);
+                  void logout();
+                }}>
+                Use another account
               </Button>
             </div>
           </div>

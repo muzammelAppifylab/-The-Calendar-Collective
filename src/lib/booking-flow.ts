@@ -404,6 +404,49 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     setLinks();
   }
 
+  // The browser's Back, from the details: the times again with what was typed kept, not the page before this one. The client
+  // router reloads the page for every entry it has a state for, and lets one without be (`null`): so neither step has one
+  // while the details show, and each gets it back when it is left. An embed leaves its host page's history alone.
+  let routerState: unknown = null;
+  let stepped = false;
+  /** They came back to the details with Forward: the entry before has its state again, and going to it would reload the page. */
+  let forward = false;
+  const backToTimes = () => {
+    letGo();
+    showStep(pick);
+    picker?.focusSelected();
+  };
+  const stepIn = () => {
+    if (framed || stepped) return;
+    routerState = history.state;
+    history.replaceState(null, '');
+    history.pushState(null, '');
+    stepped = true;
+  };
+  const onHistory = () => {
+    if (!root.isConnected) return window.removeEventListener('popstate', onHistory);
+    if (!routerState || history.state !== null) return;
+    if (!stepped) {
+      // Forward again.
+      if (!chosen) return;
+      stepped = forward = true;
+      return void openDetails();
+    }
+    stepped = false;
+    history.replaceState(routerState, '');
+    // Booked: what is free has changed, so a fresh page.
+    if (!done.hidden) window.location.reload();
+    else if (!details.hidden) backToTimes();
+  };
+  const onLeave = () => {
+    if (!root.isConnected) return document.removeEventListener('astro:before-preparation', onLeave);
+    if (stepped && history.state === null) history.replaceState(routerState, '');
+  };
+  if (!framed) {
+    window.addEventListener('popstate', onHistory);
+    document.addEventListener('astro:before-preparation', onLeave);
+  }
+
   const picker = openPicker({
     root,
     slug,
@@ -608,6 +651,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   }
 
   async function openDetails() {
+    stepIn();
     if (!mode) {
       const viewer = framed ? null : ((await me()) ?? (root.dataset.signedIn === '1' ? {name: null, email: null} : null));
       if (viewer) {
@@ -632,9 +676,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   }
 
   $('[data-back]', root).addEventListener('click', () => {
-    letGo();
-    showStep(pick);
-    picker?.focusSelected();
+    if (stepped && !forward) history.back();
+    else backToTimes();
   });
 
   function checkboxRule(input: HTMLInputElement, required: boolean): Rule {
@@ -977,7 +1020,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     // In full: a typing mistake is seen here, while the page is still open.
     lede.textContent = request
       ? sayWithValue(t(others.length ? 'done.requestPick' : 'done.requestLede', {at: SLOT}), email ? t('done.at', {email}) : '')
-      : email ? t('done.sentTo', {email}) : t('done.sent');
+      : email ? t(document.querySelector('.bk-contact') ? 'done.sentTo' : 'done.sentOnly', {email}) : t('done.sent');
     if (check) lede.textContent = t(request ? 'done.checkRequest' : check === 'one' ? 'done.checkLede' : 'done.checkMany', {email});
     if (booking.fromPackage) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('package.paid');
     if (booking.toPay) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('pay.atLocation', {amount: booking.toPay});
@@ -990,7 +1033,6 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     $('[data-confirm-when]', done).textContent = t('when.ticket', ticket);
     $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
     if (booking.set) showSet(booking.set);
-    drawBarcode($<SVGSVGElement>('[data-barcode]', done), `${slug}|${booking.startsAt}`);
     if (!request && !check) celebrate($('[data-confetti]', done));
     $('[data-confirm-duration]', done).textContent = durationText(booking.appointment.durationMin, t);
     // Where: the one chosen (the host's link once confirmed; the invitee's own number masked).
@@ -1038,6 +1080,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     $<HTMLAnchorElement>('[data-cal-ics]', done).href = links.ics;
     if (check) {
       $('[data-confirm-title]', done).textContent = t('done.check');
+      $('.confirm-mark', done).classList.add('is-mail');
       $('[data-confirm-add]', done).hidden = true;
     }
     $('[data-confirm]', done).focus();
@@ -1057,29 +1100,6 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     );
     list.hidden = false;
     $('[data-confirm-add]', done).hidden = true;
-  }
-
-  /** Decorative bars, the same for the same booking (seeded from its slug + start). */
-  function drawBarcode(svg: SVGSVGElement, value: string) {
-    let seed = 0;
-    for (const ch of value) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) | 0;
-    const rand = (i: number) => {
-      const x = Math.sin(seed + i) * 10000;
-      return x - Math.floor(x);
-    };
-    const widths = Array.from({length: 56}, (_, i) => (rand(i) > 0.7 ? 2.5 : 1.5));
-    const gap = 1.5;
-    let x = (250 - widths.reduce((sum, w) => sum + w + gap, -gap)) / 2;
-    svg.replaceChildren(
-      ...widths.map(w => {
-        const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-        bar.setAttribute('x', x.toFixed(2));
-        bar.setAttribute('width', String(w));
-        bar.setAttribute('height', '48');
-        x += w + gap;
-        return bar;
-      })
-    );
   }
 
   /** One burst of confetti (CSS only: `.bk-confetti.is-on`), cleared after it falls. */

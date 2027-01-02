@@ -44,6 +44,7 @@ const signInHref = viewer.state === 'user' ? undefined : `/account/login/?next=$
 
 <Base site={site} viewer={viewer} title={t(state === 'booked' ? 'outcome.booked' : 'word.payment')} noindex theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} bare={!language.plain} language={language}>
   <PaymentOutcome
+    signedIn={viewer.state === 'user'}
     checkout={checkout}
     booking={booking}
     language={language}

@@ -27,7 +27,10 @@ const {site, t} = Astro.props;
     {backendOnly ? (
       <a class="button" href="/dashboard">Back to the dashboard</a>
     ) : (
-      <a class="button" href="/" data-astro-prefetch>{t('page.backHome')}</a>
+      <>
+        {/* An old link to a service, a host or an event: what can be booked today. */}
+        <a class="button" href="/services/" data-astro-prefetch>{t('services.list')}</a> <a class="button ghost" href="/" data-astro-prefetch>{t('page.backHome')}</a>
+      </>
     )}
   </p>
 </main>

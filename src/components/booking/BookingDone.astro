@@ -1,6 +1,6 @@
 ---
 /**
- * Step 3 of booking: the ticket (check + title, the booking, a barcode, add to calendar), or "Request sent." while the
+ * Step 3 of booking: the ticket (check + title, the booking, add to calendar), or "Request sent." while the
  * host still has to answer. Filled in and shown by `src/lib/booking-flow.ts`.
  */
 import {changeKind, durationText, locationIcon, type PublicAppointment} from '../../lib/booking';
@@ -45,6 +45,7 @@ const initials = (name: string) =>
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
           <path class="confirm-check" pathLength="1" d="M20 6 9 17l-5-5" />
         </svg>
+        <span class="confirm-letter"><Icon name="mail" size={28} /></span>
       </span>
       <h2 class="confirm-title" data-confirm-title>{t('done.booked')}</h2>
       <p class="confirm-lede" data-confirm-lede>{t('done.sent')}</p>
@@ -90,7 +91,6 @@ const initials = (name: string) =>
     <div class="bk-pass-tear" aria-hidden="true"></div>
 
     <div class="bk-pass-foot">
-      <svg class="bk-barcode" viewBox="0 0 250 48" aria-hidden="true" data-barcode></svg>
       <div class="bk-pass-add" role="group" data-confirm-add aria-labelledby="bk-add-label">
         <span class="bk-details-label" id="bk-add-label">{t('done.addCalendar')}</span>
         <div class="bk-add-buttons">

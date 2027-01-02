@@ -99,7 +99,7 @@ describe('how the site is paid', () => {
     expect(await line(true, {ready: true, mode: 'live'})).toContain('They are ready.');
     const admin = await line(false, {ready: true, mode: 'live'});
     expect(admin).toContain('The site owner looks after prices, payments and refunds');
-    expect(admin).toContain('Only the site owner can add a price.');
+    expect(admin).toContain('Only the site owner can add or change a price.');
   });
 
   it('a picked account that lost a key says so at once, and its keys are open', async () => {

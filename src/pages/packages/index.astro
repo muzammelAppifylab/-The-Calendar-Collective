@@ -106,6 +106,18 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                     <span class="host-item-desc">
                       {p.state === 'open' ? t('packs.until', {date: day(p.expiresAt)}) : p.state === 'expired' ? t('packs.ranOut', {date: day(p.expiresAt)}) : p.state === 'refunded' ? t('packs.sentBack') : t('packs.empty')}
                     </span>
+                    {p.services && p.services.length > 0 && (
+                      <p class="host-item-desc">
+                        {beforeServices}
+                        {p.services.map((s, i) => (
+                          <>
+                            {i > 0 && t('comma')}
+                            {s.slug ? <a href={`/book/${encodeURIComponent(s.slug)}/`}>{titleIn(s, language.lang)}</a> : titleIn(s, language.lang)}
+                          </>
+                        ))}
+                        {afterServices}
+                      </p>
+                    )}
                   </div>
                 </li>
               ))}

@@ -9,6 +9,8 @@ import {app} from '../../src/server/app';
 import {runBookingCleanup} from '../../src/server/booking-notices';
 import {confirmPaidBooking} from '../../src/server/payments-hooks';
 import {resetPaypalOrderTokensForTests} from '../../src/server/payments/paypal-orders';
+import {recheckProviderCheckouts} from '../../src/server/payments/provider-checkout';
+import {sellingMode} from '../../src/server/payments/settings';
 import {addDays} from '../../src/server/slots';
 import {env} from './support/cloudflare-workers';
 import {Browser, configureEnv, DATABASE_URL, db, ORIGIN, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
@@ -821,6 +823,99 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     expect(JSON.parse(callsTo(EZYPAY, 'POST').find(c => c.path === '/payments')!.body)).toMatchObject({gateway: 'razorpay'});
   });
 
+  describe('the page was closed and the webhook never came', () => {
+    const minutes = (n: number) => new Date(Date.now() - n * 60_000);
+    /** Raw: Prisma would set `updated_at` to now. */
+    const aged = (id: number, made: number, asked = made) => db.$executeRaw`UPDATE "provider_checkouts" SET "created_at" = ${minutes(made)}, "updated_at" = ${minutes(asked)} WHERE "id" = ${id}`;
+    const statusOf = async (id: number) => (await db.providerCheckout.findUniqueOrThrow({where: {id}, select: {status: true}})).status;
+    async function started(provider: 'stripe' | 'ezypay' | 'paypal') {
+      await sellWith(provider);
+      expect((await book(member)).status).toBe(201);
+      const checkout = await db.providerCheckout.findFirstOrThrow({select: {id: true, providerRef: true}});
+      calls.length = 0;
+      return {id: await lastBookingId(), checkout, ref: checkout.providerRef!};
+    }
+
+    it('Stripe: the cleanup asks, and the paid booking is confirmed once', async () => {
+      const {id, checkout, ref} = await started('stripe');
+      Object.assign(fake.stripeSessions.get(ref)!, {status: 'complete', paid: true});
+      // Too new: the buyer is likely still on the page.
+      await recheckProviderCheckouts(db);
+      expect(callsTo(STRIPE)).toHaveLength(0);
+      await aged(checkout.id, 10);
+      await recheckProviderCheckouts(db);
+      const confirmed = await bookingOf(id);
+      expect(confirmed).toMatchObject({status: 'CONFIRMED', needsRefund: false});
+      expect(await statusOf(checkout.id)).toBe('paid');
+      await recheckProviderCheckouts(db);
+      expect(callsTo(STRIPE)).toHaveLength(1);
+      expect(await bookingOf(id)).toEqual(confirmed);
+    });
+
+    it('Ezypay: paid is found, a payment that failed frees the time', async () => {
+      const {id, checkout, ref} = await started('ezypay');
+      fake.ezPayments.get(ref)!.status = 'succeeded';
+      await aged(checkout.id, 10);
+      await recheckProviderCheckouts(db);
+      expect((await bookingOf(id)).status).toBe('CONFIRMED');
+      const member2 = await signedIn(app, 'member2@example.test', undefined, '203.0.113.4');
+      expect((await book(member2, {}, slot(14))).status).toBe(201);
+      const second = await db.providerCheckout.findFirstOrThrow({orderBy: {id: 'desc'}, select: {id: true, providerRef: true}});
+      fake.ezPayments.get(second.providerRef!)!.status = 'failed';
+      await aged(second.id, 10);
+      await recheckProviderCheckouts(db);
+      expect(await bookingOf(await lastBookingId())).toMatchObject({status: 'CANCELLED', cancelReason: 'payment_failed'});
+    });
+
+    it('PayPal: the money is taken while the time is held, and never after', async () => {
+      const {id, checkout, ref} = await started('paypal');
+      const captures = () => callsTo(PAYPAL, 'POST').filter(c => c.path.endsWith('/capture'));
+      fake.ppOrders.get(ref)!.status = 'APPROVED';
+      await db.booking.update({where: {id}, data: {holdExpiresAt: minutes(1)}});
+      await aged(checkout.id, 10);
+      await recheckProviderCheckouts(db);
+      expect(captures()).toHaveLength(0);
+      expect(await statusOf(checkout.id)).toBe('open');
+      await db.booking.update({where: {id}, data: {holdExpiresAt: new Date(Date.now() + 10 * 60_000)}});
+      await aged(checkout.id, 20);
+      await recheckProviderCheckouts(db);
+      expect(captures()).toHaveLength(1);
+      expect((await bookingOf(id)).status).toBe('CONFIRMED');
+    });
+
+    it('an unpaid one is asked about now and then, and never after 3 days', async () => {
+      const {id, checkout} = await started('stripe');
+      const asked = async (made: number, last: number) => {
+        calls.length = 0;
+        await aged(checkout.id, made, last);
+        await recheckProviderCheckouts(db);
+        return callsTo(STRIPE).length;
+      };
+      expect(await asked(90, 30)).toBe(0);
+      expect(await asked(300, 130)).toBe(1);
+      expect(await asked(4 * 24 * 60, 4 * 24 * 60)).toBe(0);
+      expect((await bookingOf(id)).status).toBe('PENDING_PAYMENT');
+      // Its keys are gone, or are the other mode's: nobody is asked.
+      delete vars.STRIPE_SECRET_KEY;
+      expect(await asked(300, 130)).toBe(0);
+      vars.STRIPE_SECRET_KEY = 'sk_live_fakeStripeKey0001';
+      expect(await asked(300, 130)).toBe(0);
+    });
+  });
+
+  it('"Test mode" follows whoever takes the money, never the built-in payments behind an own account', async () => {
+    const selling = async () => (await new Browser(app, '203.0.113.79').get('/site-api/payments/selling')).json as {provider: string; mode: 'test' | 'live' | null};
+    // The fake built-in payments are in test mode all along.
+    expect(await inRequestScope(async () => sellingMode(ORIGIN, {provider: 'platform', mode: null}))).toBe('test');
+    await sellWith('stripe');
+    expect(await sellingMode(ORIGIN, await selling())).toBe('test');
+    vars.STRIPE_SECRET_KEY = 'sk_live_fakeStripeKey0001';
+    expect(await sellingMode(ORIGIN, await selling())).toBe('live');
+    delete vars.STRIPE_SECRET_KEY;
+    expect(await sellingMode(ORIGIN, await selling())).toBeNull();
+    expect(await sellingMode(ORIGIN, null)).toBeNull();
+  });
+
   it('PayPal: an order for the stored amount, captured once on return; a refund recorded; another amount never confirms', async () => {
     await sellWith('paypal', {amount: '50'});
     const answer = await book(member, {amount: '0.01', currency: 'EUR'});
@@ -943,12 +1038,20 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     expect((await owner.get('/site-api/appointments/prices')).json).toMatchObject({provider: 'stripe', prices: [{key: 'consult-50', amountCents: 5000, currency: 'USD', interval: 'one_time'}]});
     // The booking page's prices (public, signed out): the picked provider's, on sale now.
     const anon = new Browser(app, '203.0.113.77');
-    expect((await anon.get('/site-api/payments/selling')).json).toEqual({provider: 'stripe', prices: [{key: 'consult-50', name: expect.any(String), amountCents: 5000, currency: 'USD', interval: 'one_time'}]});
+    expect((await anon.get('/site-api/payments/selling')).json).toEqual({provider: 'stripe', mode: 'test', prices: [{key: 'consult-50', name: expect.any(String), amountCents: 5000, currency: 'USD', interval: 'one_time'}]});
     // A key the picked provider doesn't sell can't be put on an appointment.
     const made = await owner.get('/site-api/appointments/manage');
     const apptId = ((made.json.items ?? made.json.appointments) as {id: number}[])[0]!.id;
     const bad = await owner.request('PATCH', `/site-api/appointments/manage/${apptId}`, {priceKeys: ['nope-1']});
     expect(bad.status).toBe(422);
+    // One it has that left the catalogue since: it stays while nothing about the prices is changed, is named when they are, and can be swapped.
+    const edit = (body: object) => owner.request('PATCH', `/site-api/appointments/manage/${apptId}`, body);
+    await db.appointmentPrice.updateMany({where: {appointmentId: apptId}, data: {priceKey: 'old-40'}});
+    expect((await edit({title: 'Still editable'})).status).toBe(200);
+    const kept = await edit({priceKeys: ['old-40', 'consult-50']});
+    expect(kept.status).toBe(422);
+    expect((kept.json.fields as Record<string, string>).priceKeys).toContain('old-40');
+    expect((await edit({priceKeys: ['consult-50']})).status).toBe(200);
     // Switch to PayPal with the same key made there: the same appointment now books through PayPal.
     setKeys('paypal');
     expect((await owner.request('PUT', '/site-api/payments', {provider: 'paypal'})).status).toBe(200);
@@ -968,7 +1071,7 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     const read = await owner.get('/site-api/payments');
     expect(read.json.provider).toBe('stripe');
     expect((read.json.providers as {provider: string}[]).find(p => p.provider === 'stripe')).toMatchObject({ready: false, mode: null});
-    expect((await new Browser(app, '203.0.113.78').get('/site-api/payments/selling')).json).toEqual({provider: 'stripe', prices: []});
+    expect((await new Browser(app, '203.0.113.78').get('/site-api/payments/selling')).json).toEqual({provider: 'stripe', mode: null, prices: []});
     // Refused before a time is held or anybody is asked for money: never a free booking.
     const refused = await book(member);
     expect(refused.status).toBeGreaterThanOrEqual(400);

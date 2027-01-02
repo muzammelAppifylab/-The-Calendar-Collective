@@ -10,7 +10,7 @@ import {useState} from 'react';
 import type {HostLeaving} from '../../lib/booking';
 import type {AdminUser} from '../../lib/types';
 import {api, read} from '../api';
-import {extrasQuery, leavingQuery, rolesQuery, usersQuery} from '../queries';
+import {extrasQuery, leavingQuery, rolesQuery, STAFF_FILTER, usersQuery} from '../queries';
 import {formatWhen} from '../booking-shared';
 import {allInvitesQuery, type OpenInviteRow} from '../role-queries';
 import {ago, useMe, useSearchBox, when} from '../shared';
@@ -31,6 +31,7 @@ import {
   LoadMore,
   Menu,
   type MenuItem,
+  Notice,
   PageHeader,
   Person,
   SearchInput,
@@ -42,10 +43,11 @@ import {
 
 type StatusFilter = '' | 'active' | 'suspended';
 
-type StatusTab = 'all' | 'active' | 'suspended' | 'invites' | 'teams';
+type StatusTab = 'staff' | 'all' | 'active' | 'suspended' | 'invites' | 'teams';
 
 /** The status filter as underline tabs over the table (Zapier's "Members · Invites"). */
 const STATUS_TABS: {value: StatusTab; label: string}[] = [
+  {value: 'staff', label: 'Staff'},
   {value: 'all', label: 'Everyone'},
   {value: 'active', label: 'Active'},
   {value: 'suspended', label: 'Suspended'},
@@ -68,7 +70,8 @@ function Leaving({left}: {left: HostLeaving}) {
             <span key={b.id}>{`${formatWhen(b.startsAt)}, ${b.name}, ${b.title}`}</span>
           ))}
           {more > 0 && <span>{`and ${more} more.`}</span>}
-          <span>These stay booked. Next, you choose who takes them over.</span>
+          {left.upcoming > left.requests && <span>{left.requests ? 'The booked ones stay booked.' : 'These stay booked.'} Next, you choose who takes them over.</span>}
+          {left.requests > 0 && <span>{`${left.requests === left.upcoming ? (left.requests === 1 ? 'This is a request' : 'These are requests') : left.requests === 1 ? '1 is a request' : `${left.requests} are requests`} nobody answered yet: give the service another host, then answer.`}</span>}
         </span>
       )}
       {left.services.length > 0 && (
@@ -157,11 +160,11 @@ export function Users() {
   const confirm = useConfirm();
   const toast = useToast();
   const navigate = useNavigate();
-  const [filter, setFilter] = useState<{find: string; status: StatusFilter}>({find: '', status: ''});
+  const [filter, setFilter] = useState<{find: string; status: StatusFilter; staff: boolean}>(STAFF_FILTER);
   const box = useSearchBox(filter.find, find => setFilter(current => ({...current, find})));
   const [editing, setEditing] = useState<AdminUser | null>(null);
   const [inviting, setInviting] = useState(false);
-  const [tab, setTab] = useState<StatusTab>('all');
+  const [tab, setTab] = useState<StatusTab>('staff');
   // Inviting hands out a role: it needs both abilities, and the server checks again.
   const canInvite = Boolean(abilities?.updateUsers && abilities?.manageRoles);
 
@@ -251,8 +254,9 @@ export function Users() {
           }
     );
     if (done && left?.upcoming) {
-      toast.success(`${user.name} is suspended. Hand over or cancel their bookings here.`);
-      return void navigate({to: '/bookings', search: {needs: 'host'}});
+      const booked = left.upcoming > left.requests;
+      toast.success(`${user.name} is suspended. ${booked ? 'Hand over or cancel their bookings here.' : 'Give the service another host, then answer the requests here.'}`);
+      return void navigate({to: '/bookings', search: {needs: booked ? 'host' : 'answer'}});
     }
     if (done)
       toast.success(
@@ -370,7 +374,7 @@ export function Users() {
     });
   }
 
-  const filtered = Boolean(filter.find || filter.status);
+  const filtered = Boolean(filter.find || filter.status || filter.staff);
   const extras = useQuery(extrasQuery).data?.on ?? [];
 
   return (
@@ -394,7 +398,7 @@ export function Users() {
         onChange={next => {
           setTab(next);
           if (next !== 'invites' && next !== 'teams')
-            setFilter(current => ({...current, status: next === 'all' ? '' : next}));
+            setFilter(current => ({...current, status: next === 'active' || next === 'suspended' ? next : '', staff: next === 'staff'}));
         }}>
         {tab === 'teams' ? (
           <>
@@ -439,7 +443,7 @@ export function Users() {
                         variant="secondary"
                         onClick={() => {
                           setTab('all');
-                          setFilter({find: '', status: ''});
+                          setFilter({find: '', status: '', staff: false});
                         }}>
                         Show everyone
                       </Button>
@@ -482,6 +486,7 @@ export function Users() {
           key={editing.id}
           user={editing}
           self={editing.id === viewerId}
+          checksBookings={Boolean(abilities?.manageBookings)}
           onClose={() => setEditing(null)}
           onSaved={() => {
             toast.success(`Roles saved for ${editing.name}.`);
@@ -500,11 +505,14 @@ export function Users() {
 function RoleEditor({
   user,
   self,
+  checksBookings,
   onClose,
   onSaved,
 }: {
   user: AdminUser;
   self: boolean;
+  /** Whoever edits may see everyone's bookings: told what is left when somebody stops being a host. */
+  checksBookings: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -521,6 +529,9 @@ function RoleEditor({
     onSuccess: onSaved,
   });
   const changed = picked.slice().sort().join() !== user.roles.slice().sort().join();
+  const hosts = (slugs: string[]) => Boolean(roles.data?.roles.some(r => slugs.includes(r.slug) && r.permissions.some(p => p === 'site:booking:manage_own' || p === 'site:booking:manage')));
+  const stops = checksBookings && hosts(user.roles) && !hosts(picked);
+  const left = useQuery({...leavingQuery(user.id), enabled: stops}).data;
 
   return (
     <Drawer
@@ -558,7 +569,8 @@ function RoleEditor({
         ) : (
           <fieldset className="checkbox-group">
             <legend>Roles</legend>
-            {roles.data?.roles.map(role => (
+            {/* The owner comes from the dashboard where the site is managed: nobody can give that role here. */}
+            {roles.data?.roles.filter(role => role.slug !== 'owner').map(role => (
               <Checkbox
                 key={role.slug}
                 label={role.name}
@@ -575,6 +587,14 @@ function RoleEditor({
               />
             ))}
           </fieldset>
+        )}
+        {stops && left && (left.upcoming > 0 || left.services.length > 0) && (
+          <Notice tone="warning" title={`${user.name} will no longer see their bookings`}>
+            {[
+              left.upcoming > 0 && `${left.upcoming >= 100 ? '100 or more' : left.upcoming} upcoming booking${left.upcoming === 1 ? ' stays' : 's stay'} with them: hand ${left.upcoming === 1 ? 'it' : 'them'} over in Bookings.`,
+              left.services.length > 0 && `Clients can still book ${left.services.map(s => s.title).join(', ')} with them: choose another host in Services.`,
+            ].filter(Boolean).join(' ')}
+          </Notice>
         )}
         {save.error && <ErrorNote error={save.error} />}
       </div>

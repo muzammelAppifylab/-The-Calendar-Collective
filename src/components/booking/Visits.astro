@@ -50,7 +50,7 @@ const left = set.visits.filter(v => v.canCancel && new Date(v.endsAt).getTime() 
   {
     left > 1 && (
       <div>
-        <button class="button danger small-button" type="button" data-visits-open>
+        <button class="button ghost danger-text small-button" type="button" data-visits-open>
           {t('visits.cancelLeft', {count: left})}
         </button>
         <div class="bk-confirm-box" data-visits-box role="group" aria-labelledby="visits-q" hidden>
@@ -59,11 +59,11 @@ const left = set.visits.filter(v => v.canCancel && new Date(v.endsAt).getTime() 
           </p>
           <p class="field-error" data-visits-error role="alert" hidden />
           <div class="bk-actions">
-            <button class="button danger" type="button" data-visits-yes>
-              {t('visits.yes')}
-            </button>
             <button class="button ghost" type="button" data-visits-no>
               {t('visits.no')}
+            </button>
+            <button class="button danger" type="button" data-visits-yes>
+              {t('visits.yes')}
             </button>
           </div>
         </div>
@@ -88,7 +88,7 @@ const left = set.visits.filter(v => v.canCancel && new Date(v.endsAt).getTime() 
     const show = (on: boolean) => {
       box.hidden = !on;
       open.hidden = on;
-      (on ? yes : open).focus();
+      (on ? no : open).focus();
     };
     open.addEventListener('click', () => show(true));
     no.addEventListener('click', () => show(false));

@@ -6,11 +6,10 @@ import type {Say} from '../lib/i18n/translate';
 import {RULE_TOPICS} from '../lib/notice-choices';
 import {choiceText, ownText, textsOf, titleIn} from '../lib/own-texts';
 import {RATING_LIMITS} from '../lib/ratings';
-import {SiteKeyMissing} from '../platform/api';
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
-import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink, whenTag} from './booking-notices';
+import {baseUrl, formatWhen, managePath, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, sentLinkToken, siteLink, whenTag} from './booking-notices';
 import {bookingLanguage, type ClientLanguage, clientLanguage} from './client-language';
 import {loadBookingSettings} from './routes/booking-settings';
 import {saidYes, stopYes} from './consents';
@@ -21,6 +20,7 @@ import {kickEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
 import {filled} from './email-values';
 import {queueText} from './texts';
+import {skippedHere} from './no-site-key';
 import {wantsNotice} from './notice-choices';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 
@@ -259,6 +259,8 @@ const noticeSelect = {
     select: {
       id: true,
       status: true,
+      version: true,
+      manageTokenHash: true,
       startsAt: true,
       endsAt: true,
       attendingAt: true,
@@ -455,9 +457,9 @@ export function noticeVerdict(
 
 /**
  * Each `{{tag}}`'s value for this booking, as one reader (the guest, or the hosts) gets it. `language`: the client's; hosts
- * and fixed addresses read English.
+ * and fixed addresses read English. `here`: the email links to the client's booking.
  */
-export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reader: Recipient, language: ClientLanguage): Record<VariableName, string> {
+export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reader: Recipient, language: ClientLanguage, here = false): Record<VariableName, string> {
   const b = n.booking;
   const a = b.appointment;
   // A fixed address reads what a host does; the client's own number only when the rule's author may see it.
@@ -478,7 +480,7 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reade
     event: (forHost ? '' : titleIn(a, language.lang)) || a.title,
     when: formatWhen(b.startsAt, forHost ? a.timezone : b.timezone, whenTag(language)),
     duration: t('mail.duration', {count: minutesOf(b)}),
-    location: whereLine(where, {platform}, forHost, undefined, own),
+    location: whereLine(where, {platform, here}, forHost, undefined, own),
     // The owner who hasn't given their name yet is "your host" to a client.
     host_name: joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? []), t) || (hosts.length ? (forHost ? 'your host' : own('mail.aHost')) : ''),
     booking_url: siteLink(a.oneOff ? '/' : `/book/${a.slug}/`),
@@ -574,7 +576,7 @@ const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
  * text, escaped once; the values are the platform's to fill and escape). Hosts get a link to their
  * dashboard under it. Throws to retry (busy, today's limit); DontRetry when retrying can't help.
  */
-async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null, language: ClientLanguage, {settings, choices}: Pick<Batch, 'settings' | 'choices'>): Promise<void> {
+async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null, language: ClientLanguage, open: string | null, {settings, choices}: Pick<Batch, 'settings' | 'choices'>): Promise<void> {
   const {subject, body, written} = ruleText(n, language, offered(settings)[0]);
   // Each language of a template has a ref of its own.
   const ref = `automation-${n.rule.id}${language.lang === SOURCE ? '' : `-${language.lang}`}`;
@@ -589,8 +591,13 @@ async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], va
   const rate = toClient && n.rule.askRating ? await ratePath(n.booking.id) : null;
   const ask = coming ? {name: 'coming', label: language.t('coming.yes'), path: coming} : rate ? {name: 'rating', label: language.t('mail.rate.open'), path: rate} : null;
   const marketing = comesBack(n);
-  const link = forHost ? siteLink('/dashboard/bookings') : ask ? `{{${ask.name}_url}}` : null;
-  const text = !link ? body : `${body}\n\n${ask ? `${ask.label}: ` : ''}${link}`;
+  // Their booking (join, move, cancel): the button of a reminder, or a link above the button that asks something else.
+  const own = open ? {name: 'booking_page', label: language.t('mail.openBooking'), path: open} : null;
+  const linked = [ask, own].flatMap(l => l ?? []);
+  const button = linked[0];
+  const more = linked.slice(1).map(l => ({label: l.label, url: `{{${l.name}_url}}`}));
+  const link = forHost ? siteLink('/dashboard/bookings') : button ? `{{${button.name}_url}}` : null;
+  const text = [body, ...(button ? linked.map(l => `${l.label}: {{${l.name}_url}}`) : link ? [link] : [])].join('\n\n');
   let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
     sent = await sendEmail(baseUrl(), {
@@ -598,18 +605,16 @@ async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], va
       ...(marketing ? {stream: 'marketing' as const} : {}),
       subject,
       text,
-      html: noticeHtml(body, [], link, ask?.label, written, language.lang),
-      template: ask
-        ? {ref: `${ref}-${ask.name}`, variables: [...declared, {name: `${ask.name}_url`, url: true}]}
-        : {ref, variables: declared},
-      variables: filled(ask ? {...variables, [`${ask.name}_url`]: siteLink(ask.path)} : variables),
+      html: noticeHtml(body, more, link, button?.label, written, language.lang),
+      template: {ref: [ref, ...linked.map(l => l.name)].join('-'), variables: [...declared, ...linked.map(l => ({name: `${l.name}_url`, url: true}))]},
+      variables: filled({...variables, ...Object.fromEntries(linked.map(l => [`${l.name}_url`, siteLink(l.path)]))}),
       tags: ['booking', 'automation'],
       // A client's reply goes to the service's own address, or the business (Booking settings › Contact details).
       ...(replyTo && toClient ? {replyTo} : {}),
       idempotencyKey: `booking-${n.booking.id}-notice-${n.rule.id}-v${n.version}-${forHost ? 'hosts' : toClient ? 'guest' : 'address'}`,
     });
   } catch (error) {
-    if (error instanceof SiteKeyMissing) {
+    if (skippedHere(error)) {
       console.warn('[automations] email not sent: no Site Key here');
       return;
     }
@@ -652,7 +657,10 @@ async function workNotice(db: PrismaClient, n: LoadedNotice, batch: Batch, attem
     // They asked for a text too: it goes with this reminder (texts.ts), once, whatever becomes of the email.
     if (n.rule.recipient === 'guest' && n.rule.trigger === 'before_start' && b.textPhone && settings.smsEnabled) await queueText(db, b.id, n.rule.id, b.startsAt);
     const language = n.rule.recipient === 'guest' ? bookingLanguage(b.locale, settings) : clientLanguage(SOURCE, settings);
-    await sendRuleEmail(db, n, to, variablesFor(n, people, n.rule.recipient as Recipient, language), forHost, replyTo, language, batch);
+    // Before and at the start they need their booking, to join or to change it: the link of their confirmation, again. The
+    // address is the booking's own; never a fixed address or a host.
+    const token = n.rule.recipient === 'guest' && (n.rule.trigger === 'before_start' || n.rule.trigger === 'at_start') ? await sentLinkToken(b) : null;
+    await sendRuleEmail(db, n, to, variablesFor(n, people, n.rule.recipient as Recipient, language, token !== null), forHost, replyTo, language, token && managePath(token), batch);
     return 'sent';
   } catch (error) {
     const message = (error as Error)?.message ?? 'error';

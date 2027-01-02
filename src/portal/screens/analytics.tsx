@@ -337,7 +337,7 @@ export function Analytics() {
           </Card>
           <Card
             title={own ? 'You as a host' : 'By host'}
-            description={own ? 'Bookings you were booked with.' : 'Bookings each host was booked with: a collective booking counts for each of its hosts.'}
+            description={own ? 'Bookings you were booked with.' : 'Bookings each host was booked with: one with several hosts counts for each of them.'}
             flush>
             <DataTable
               caption="Bookings by host"

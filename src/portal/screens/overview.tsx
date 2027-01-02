@@ -2,7 +2,7 @@ import {useQuery} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 
 import type {BookingAdminRow} from '../../lib/booking';
-import {REFUND_HOW} from '../../lib/sales';
+import {refundHow} from '../../lib/sales';
 import {backendOnly} from '../../platform/backend-only';
 import {describe} from '../activity-words';
 import {ConnectCard} from '../connect-now';
@@ -55,6 +55,7 @@ function firstNameOf(viewer: {name?: string | null; platformOwner?: boolean} | u
 function StaffOverview() {
   const me = useMe();
   const viewer = me.data?.viewer;
+  const isOwner = Boolean(viewer?.platformOwner);
   const abilities = me.data?.abilities;
   // Backend only (`site-mode.json`): no website, so no "View the website".
   const hasWebsite = !backendOnly;
@@ -72,7 +73,7 @@ function StaffOverview() {
   const today = useQuery({...firstTodayBookingsQuery(), enabled: seesBookings});
   const upcoming = useQuery({...firstUpcomingBookingsQuery(), enabled: seesBookings});
   const attention = useQuery({...attentionQuery, enabled: Boolean(abilities?.manageBookings || abilities?.manageOwnBookings)});
-  const {refunds = 0, hostless = 0, requests = 0} = attention.data ?? {};
+  const {refunds = 0, hostless = 0, requests = 0, sales = []} = attention.data ?? {};
   const active = (rows: BookingAdminRow[] | undefined) => rows?.filter(b => b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT' || b.status === 'PENDING_APPROVAL');
   const next = active(upcoming.data?.items)?.slice(0, 5) ?? [];
   const recent = activity.data?.events.slice(0, 6) ?? [];
@@ -281,7 +282,26 @@ function StaffOverview() {
                 See {refunds === 1 ? 'it' : 'them'}
               </Link>
             }>
-            A paid booking was cancelled. {REFUND_HOW} Then mark it as refunded.
+            A paid booking was cancelled. {refundHow(isOwner)} Still here after that? Mark it as refunded.
+          </Notice>
+        )}
+        {sales.length > 0 && (
+          <Notice tone="warning" title="Payments to send back">
+            {sales.map(s => (
+              <p key={`${s.kind}-${s.eventId ?? s.title}`}>
+                {s.kind === 'EVENT' ? (
+                  <Link to="/appointments" search={{tab: 'events', ...(s.eventId ? {event: s.eventId} : {})}}>
+                    {s.title}
+                  </Link>
+                ) : (
+                  <Link to="/payments" search={{tab: s.kind === 'LINK' ? 'links' : 'packages'}}>
+                    {s.title}
+                  </Link>
+                )}
+                {`: ${s.count} ${s.count === 1 ? 'payment' : 'payments'}`}
+              </p>
+            ))}
+            <p>{refundHow(isOwner)}</p>
           </Notice>
         )}
         {health.data && !health.data.siteKey && (
@@ -358,10 +378,11 @@ function StaffOverview() {
                           </span>
                           <div className="list-row-text">
                             <p className="list-row-title">
-                              <span className={`upcoming-appt ${tagClass(b.appointment)}`}>
+                              <Link className={`link-button upcoming-appt ${tagClass(b.appointment)}`} to="/bookings" search={{booking: b.id}}>
                                 <i className="type-dot" aria-hidden="true" />
                                 {b.appointment.title}
-                              </span>
+                                <span className="visually-hidden"> with {b.invitee.name}</span>
+                              </Link>
                             </p>
                             <p className="list-row-sub">
                               <time className="num" dateTime={b.startsAt}>

@@ -1,12 +1,12 @@
 import {Prisma} from '../generated/prisma/client';
-import {type HostPageAppointment, isLocationKind} from '../lib/booking';
+import {BOOKING_LIMITS as L, type HostPageAppointment, isLocationKind} from '../lib/booking';
 import type {PrismaClient} from '../platform/db';
+import {isPriced, keepOffered, type LengthPrice} from '../lib/prices';
 import {legacyLocation} from './locations';
 import {durationsOf} from './routes/appointments';
 import {listTexts} from '../lib/own-texts';
 
-type Row = Omit<HostPageAppointment, 'free' | 'durationOptions' | 'locationKinds' | 'texts'> & {
-  paid: boolean;
+type Row = Omit<HostPageAppointment, 'free' | 'durationOptions' | 'locationKinds' | 'texts' | 'priceKeys' | 'lengthPrices'> & PriceRow & {
   texts: Prisma.JsonValue;
   durationOptions: Prisma.JsonValue;
   /** Null when it has none (saved between Migrate and Deploy): `legacy`. */
@@ -14,6 +14,18 @@ type Row = Omit<HostPageAppointment, 'free' | 'durationOptions' | 'locationKinds
   legacyKind: string;
   legacyUrl: string | null;
 };
+
+/** What it asks for, as SQL reads it: null = none. */
+export interface PriceRow {
+  priceKeys: string[] | null;
+  lengthPrices: LengthPrice[] | null;
+}
+
+export function pricesIn(row: PriceRow, durationOptions: readonly number[]): Pick<HostPageAppointment, 'priceKeys' | 'lengthPrices' | 'free'> {
+  const priceKeys = (row.priceKeys ?? []).slice(0, L.priceKeys);
+  const lengthPrices = keepOffered(row.lengthPrices ?? [], durationOptions);
+  return {priceKeys, lengthPrices, free: !isPriced({priceKeys, lengthPrices})};
+}
 
 /** SQL: the service `a` is on public pages: live, public, standard, and somebody who is still here takes its bookings. */
 export const LISTED = Prisma.sql`a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND (
@@ -29,7 +41,8 @@ export async function listedServices(db: PrismaClient, which: Prisma.Sql, limit:
       a."capacity",
       (SELECT array_agg(l."kind"::text ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
       a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl",
-      EXISTS (SELECT 1 FROM "appointment_prices" p WHERE p."appointment_id" = a."id") AS "paid"
+      (SELECT array_agg(p."price_key"::text ORDER BY p."position") FROM "appointment_prices" p WHERE p."appointment_id" = a."id") AS "priceKeys",
+      (SELECT json_agg(json_build_object('minutes', p."duration_min", 'priceKey', p."price_key")) FROM "appointment_length_prices" p WHERE p."appointment_id" = a."id") AS "lengthPrices"
     FROM "appointments" a WHERE ${which} AND ${LISTED} ORDER BY a."position", a."id" LIMIT ${limit}`;
   return rows.map(a => ({
     slug: a.slug,
@@ -41,6 +54,6 @@ export async function listedServices(db: PrismaClient, which: Prisma.Sql, limit:
     durationOptions: durationsOf(a),
     locationKinds: a.locationKinds?.length ? a.locationKinds.filter(isLocationKind) : [legacyLocation({locationKind: a.legacyKind, locationText: null, meetingUrl: a.legacyUrl}).kind],
     capacity: a.capacity,
-    free: !a.paid,
+    ...pricesIn(a, durationsOf(a)),
   }));
 }

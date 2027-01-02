@@ -1,7 +1,7 @@
 ---
 /**
- * "Test mode" on the PUBLISHED site while payments are still in sandbox (no live gateway yet, or
- * the owner holds it in test mode): buyers see that no real money moves. Nothing in the Preview
+ * "Test mode" on the PUBLISHED site while payments are still in sandbox (no live gateway yet, the
+ * owner holds it in test mode, or their own account has test keys): buyers see that no real money moves. Nothing in the Preview
  * (always sandbox) or when the mode is unknown. Server-rendered pages only (a prerendered page
  * has no Site Key at build): the checkout and thanks pages use it.
  *
@@ -10,7 +10,9 @@
  */
 import type {Say} from '../../lib/i18n/translate';
 import {config} from '../../platform/config';
-import {listPrices} from '../../platform/payments';
+import type {Mode} from '../../platform/payment-providers';
+import {backend, read} from '../../server/backend';
+import {sellingMode} from '../../server/payments/settings';
 
 interface Props {
   mode?: 'test' | 'live' | null;
@@ -21,8 +23,7 @@ const {t} = Astro.props;
 
 let mode = Astro.props.mode ?? null;
 if (!mode && config.production && config.siteKey) {
-  const catalogue = await listPrices(Astro.url, {ttlSeconds: 60}).catch(() => null);
-  mode = catalogue?.ok ? catalogue.data.mode : null;
+  mode = await sellingMode(Astro.url, await read<{provider: string; mode: Mode | null}>(backend(Astro.request).payments.selling.$get()));
 }
 const show = config.production && mode === 'test';
 ---

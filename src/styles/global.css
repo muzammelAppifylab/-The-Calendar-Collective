@@ -1098,6 +1098,11 @@ hr {
   background: var(--danger-hover);
 }
 
+/* Leads to a question that has the red button: quiet, but still red. */
+.button.ghost.danger-text {
+  color: var(--danger);
+}
+
 .button.small-button,
 .button.button-sm {
   min-height: 32px;
@@ -2041,6 +2046,7 @@ hr {
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 1rem;
 }
 
@@ -2643,6 +2649,10 @@ hr {
   .list-skeleton-row span {
     animation: none;
   }
+}
+
+.is-site .button:is(.danger, .button-danger):not(.link):not(.button-link) {
+  border-radius: var(--radius-pill);
 }
 
 /* ---------- the footer's pill button, site-wide ----------

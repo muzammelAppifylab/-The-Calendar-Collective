@@ -29,7 +29,7 @@ import {ApiError} from '../api';
 import {BannerPicker} from '../banner-picker';
 import {AddPrice} from '../add-price';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
-import {ASSIGNMENT_LABELS, formatMoney, LOCATION_ICONS, PLACE_CHOICES, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
+import {ASSIGNMENT_LABELS, bookingUrl, copyText, formatMoney, LOCATION_ICONS, PLACE_CHOICES, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
 import {
   checkOverrides,
   checkWeek,
@@ -49,7 +49,7 @@ import {TAG_LIMITS} from '../../lib/host-tags';
 import {type ManagedPart, withoutLocked} from '../../lib/managed';
 import {choiceKey, keepChoices, type OwnTexts} from '../../lib/own-texts';
 import {checkPool, PoolEditor, poolPayload, type PoolRow, poolRows} from '../pool-editor';
-import {browserTimeZone, meetingsReadyQuery, combosQuery, pricesQuery, schedulesQuery} from '../queries';
+import {bookingSettingsQuery, browserTimeZone, meetingsReadyQuery, combosQuery, pricesQuery, schedulesQuery} from '../queries';
 import {useHostChoices} from '../team-api';
 import {Locked} from './locked';
 import {OtherLanguages} from './other-languages';
@@ -249,9 +249,9 @@ type Values = typeof EMPTY;
 
 const ASSIGNMENT_OPTIONS = [
   {value: 'SINGLE', label: 'One host'},
-  {value: 'ROUND_ROBIN', label: 'Round robin: the next free host from a pool'},
-  {value: 'COLLECTIVE', label: 'Collective: every host in the pool together'},
-  {value: 'FIXED_ROTATING', label: 'Fixed and round robin: the same host every time, and the next free one'},
+  {value: 'ROUND_ROBIN', label: 'Whoever is free next'},
+  {value: 'COLLECTIVE', label: 'Everybody together'},
+  {value: 'FIXED_ROTATING', label: 'The same host always, plus whoever is free'},
 ];
 
 const RULES = {
@@ -269,7 +269,8 @@ const RULES = {
   description: [rules.maxLength(L.description, `A description needs at most ${L.description} characters.`)],
   bufferBeforeMin: [rules.required('Enter 0 for no buffer.'), intIn(L.bufferMin.min, L.bufferMin.max, `A buffer is 0 to ${L.bufferMin.max} minutes.`)],
   bufferAfterMin: [rules.required('Enter 0 for no buffer.'), intIn(L.bufferMin.min, L.bufferMin.max, `A buffer is 0 to ${L.bufferMin.max} minutes.`)],
-  capacity: [intIn(L.capacity.min, L.capacity.max, `Seats per slot are ${L.capacity.min} to ${L.capacity.max}.`)],
+  // One seat is no group: it would be saved as a one-to-one service.
+  capacity: [intIn(2, L.capacity.max, `A group has 2 to ${L.capacity.max} seats per time.`)],
   reminderMin: [intIn(L.reminderMin.min, L.reminderMin.max, `A reminder goes ${L.reminderMin.min} to ${L.reminderMin.max} minutes before.`)],
   confirmationRedirectUrl: [rules.maxLength(L.url), httpsUrl('The redirect must be an https:// link.')],
   ...LIMIT_RULES,
@@ -557,6 +558,8 @@ export function AppointmentDrawer({
 
   const form = useForm<Values>(EMPTY, RULES);
   const [step, setStep] = useState<2 | 3>(2);
+  /** The extras were looked at: from then on a new service is saved there, where anything wrong in them shows. */
+  const [sawExtras, setSawExtras] = useState(false);
   const [tried, setTried] = useState(false);
   const [week, setWeek] = useState<Range[][]>(DEFAULT_WEEK);
   const [hoursOpen, setHoursOpen] = useState(false);
@@ -639,6 +642,7 @@ export function AppointmentDrawer({
       setTag(tagOf(editing));
       setSaveAs(editing.status);
       setStep(2);
+      setSawExtras(false);
     } else {
       form.reset({...EMPTY, timezone: browserTimeZone(), hostId: viewerId ? String(viewerId) : ''});
       setWeek(DEFAULT_WEEK());
@@ -659,6 +663,7 @@ export function AppointmentDrawer({
       setTag(null);
       setSaveAs('LIVE');
       setStep(2);
+      setSawExtras(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, isNew]);
@@ -679,6 +684,7 @@ export function AppointmentDrawer({
     ...schedulesQuery(hostNumber === viewerId ? null : hostNumber),
     enabled: open && canPickSchedule && hostNumber !== null,
   });
+  const settings = useQuery({...bookingSettingsQuery, enabled: open});
   const combos = useQuery({...combosQuery(hostNumber === viewerId ? null : hostNumber), enabled: open && v.assignment === 'SINGLE' && hostNumber !== null});
   const combinable = v.assignment === 'SINGLE' && !isTemplate ? combos.data?.services.filter(s => s.id !== editing?.id) : undefined;
   // The host's list arrived: a new appointment takes the default; a schedule that isn't this host's
@@ -903,7 +909,13 @@ export function AppointmentDrawer({
             : appointment.status === 'LIVE'
             ? `“${appointment.title}” is live.`
             : `Saved “${appointment.title}” as a draft.`
-          : 'Changes saved.'
+          : 'Changes saved.',
+        isNew && !template && appointment.status === 'LIVE'
+          ? {
+              label: 'Copy its link',
+              onSelect: () => void copyText(bookingUrl(appointment.slug)).then(ok => (ok ? toast.success('Link copied. Send it to a client.') : toast.danger('Copy did not work. The link is in the list.'))),
+            }
+          : undefined
       );
       onSaved(appointment, isNew);
       // Bookings keep the place they were made with: offer to bring them along.
@@ -920,7 +932,11 @@ export function AppointmentDrawer({
       }
       form.setServerErrors(scalar as Partial<Record<keyof Values, string>>);
       setArrayServer(arrays);
-      if (isNew && Object.keys(error.fields).some(key => STEP2_FIELDS.has(SERVER_FIELD[key] ?? key))) setStep(2);
+      if (isNew) {
+        const early = Object.keys(error.fields).some(key => STEP2_FIELDS.has(SERVER_FIELD[key] ?? key));
+        setStep(early ? 2 : 3);
+        if (!early) setSawExtras(true);
+      }
       focusFirstError();
     },
   });
@@ -930,6 +946,7 @@ export function AppointmentDrawer({
       setTried(true);
       if (stepErrors(2).length) return focusFirstError();
       setStep(3);
+      setSawExtras(true);
       bodyRef.current?.closest('.drawer-body')?.scrollTo?.({top: 0});
     })();
   };
@@ -1264,9 +1281,9 @@ export function AppointmentDrawer({
             </Field>
             <Field
               id="f-hostId"
-              label={pooled ? 'Owner' : 'Who hosts it'}
+              label={pooled ? 'Looked after by' : 'Who hosts it'}
               error={err('hostId')}
-              info={pooled ? 'Manages the service; they meet clients only if they are in the pool.' : 'Their other bookings block these times too.'}
+              info={pooled ? 'Manages the service; they meet clients only if they are one of its hosts.' : 'Their other bookings block these times too.'}
               hint={hosts.error ? 'The list of people could not load; you host it.' : picksAnyone ? 'Somebody missing? Give them the Host role in People.' : undefined}
             >
               <Select {...fld('hostId')} options={hostOptions} disabled={hosts.isPending} />
@@ -1298,7 +1315,7 @@ export function AppointmentDrawer({
         ) : (
           <p className="muted">
             {editing && editing.assignment !== 'SINGLE'
-              ? `${ASSIGNMENT_LABELS[editing.assignment]} among ${editing.hosts.map(h => h.name).join(', ')}.`
+              ? `${ASSIGNMENT_LABELS[editing.assignment]}: ${editing.hosts.map(h => h.name).join(', ')}.`
               : editing?.host && editing.host.id !== viewerId
                 ? `Hosted by ${editing.host.name}.`
                 : 'You host it.'}
@@ -1329,9 +1346,11 @@ export function AppointmentDrawer({
     {client: v.group && !pooled ? null : 'Ana', host: hostWord}
   );
 
+  // Ticked before and since archived in EzyStudio (or of the way to be paid used before): shown, so it can be unticked.
+  const gonePrices = prices.data ? [...new Set([...(editing?.priceKeys ?? []), ...priceKeys])].filter(key => !oneTimePrices.some(p => p.key === key)) : [];
   const priceWords = (key: string) => {
     const price = oneTimePrices.find(p => p.key === key);
-    return price ? formatMoney(price.amountCents, price.currency) : '1 price';
+    return price ? formatMoney(price.amountCents, price.currency) : gonePrices.includes(key) ? 'a price not for sale now' : '1 price';
   };
   /** With the essentials: whether it is free is no extra. */
   const payment = (
@@ -1350,7 +1369,7 @@ export function AppointmentDrawer({
             {priceKeys.length ? `It keeps its ${priceKeys.length} price${priceKeys.length === 1 ? '' : 's'}. ` : 'It stays free. '}
             {prices.error.message}
           </Notice>
-        ) : oneTimePrices.length === 0 ? (
+        ) : oneTimePrices.length === 0 && gonePrices.length === 0 ? (
           <p className="field-hint">
             Free. <AddPrice />
           </p>
@@ -1365,6 +1384,19 @@ export function AppointmentDrawer({
                 onChange={on => setPriceKeys(current => (on ? [...current, price.key] : current.filter(k => k !== price.key)))}
               />
             ))}
+            {gonePrices.map(key => (
+              <Checkbox
+                key={key}
+                label={`${key} · not for sale now`}
+                checked={priceKeys.includes(key)}
+                onChange={on => setPriceKeys(current => (on ? [...current, key] : current.filter(k => k !== key)))}
+              />
+            ))}
+            {gonePrices.some(key => priceKeys.includes(key)) && (
+              <Notice tone="warning" title="Clients can’t pay with a price that is not for sale">
+                Untick it and tick another one.
+              </Notice>
+            )}
             <p className="field-hint">
               Another amount? <AddPrice />
             </p>
@@ -1587,7 +1619,7 @@ export function AppointmentDrawer({
           )}
         </div>
         </Locked>
-        {combinable && <ComboField value={String(v.combos)} onChange={value => form.set('combos', value)} why={alone} choices={combinable} error={err('combos')} />}
+        {combinable && <ComboField value={String(v.combos)} onChange={value => form.set('combos', value)} why={alone} signIn={Boolean(v.requireAccount)} choices={combinable} error={err('combos')} />}
       </FormGroup>
 
       <FormGroup
@@ -1718,7 +1750,7 @@ export function AppointmentDrawer({
         <div className="form-stack">
           <Checkbox
             label="Several people can book the same time"
-            description={pooled ? 'Not with round robin or collective: one client per time.' : 'A class, a workshop, a group call.'}
+            description={pooled ? 'Not when several hosts share a service: one client per time.' : 'A class, a workshop, a group call.'}
             checked={Boolean(v.group) && !pooled}
             disabled={pooled}
             onChange={on => form.set('group', on)}
@@ -1782,13 +1814,17 @@ export function AppointmentDrawer({
           <Field id="f-holdMin" label="Keep the time while they fill in the form" error={err('holdMin')} hint={v.holdMin === '0' ? undefined : 'Nobody else can choose that time meanwhile.'}>
             <Select {...fld('holdMin')} options={withSaved(HOLD_MINUTES, v.holdMin).map(n => ({value: String(n), label: n ? `${n} minutes` : 'No'}))} />
           </Field>
-          <Field id="f-waitMin" label="Waiting list" error={err('waitMin')} hint={v.waitMin === '0' ? undefined : v.assignment === 'COLLECTIVE' && v.chooseMin ? 'Not used while clients choose who joins.' : 'When a time opens, the first person it suits gets an email. Not booked in that time, it goes to the next one.'}>
+          <Field id="f-waitMin" label="Waiting list" error={err('waitMin')} hint={v.waitMin === '0' ? undefined : v.assignment === 'COLLECTIVE' && v.chooseMin ? 'Not used while clients choose who joins.' : editing?.matchText ? 'Not used while an answer picks the host.' : 'When a time opens, the first person it suits gets an email. Not booked in that time, it goes to the next one.'}>
             <Select {...fld('waitMin')} options={L.waitMin.map(n => ({value: String(n), label: n ? `Yes, keep a time for ${durationText(n)}` : 'No'}))} />
           </Field>
           {connectPossible && (
             <Checkbox
               label="Clients can ask to talk now"
-              description="Shown only while a host has pressed “I’m available now” on the Overview."
+              description={
+                settings.data?.settings.guestBookingEnabled === false
+                  ? 'Not shown now: it needs “Allow booking without an account” (Settings, Booking rules).'
+                  : 'Shown only while a host has pressed “I’m available now” on the Overview.'
+              }
               checked={Boolean(v.connectNow)}
               onChange={on => form.set('connectNow', on)}
             />
@@ -1931,9 +1967,24 @@ export function AppointmentDrawer({
         </Button>
       )}
       {step < 3 ? (
-        <Button type="submit" iconEnd="arrow-right">
-          Next
-        </Button>
+        <>
+          {/* Not a submit button: Enter in a field goes on to the extras, it never publishes. */}
+          {!template && !sawExtras && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setSaveAs('LIVE');
+                submit();
+              }}
+              pending={save.isPending}
+              pendingLabel="Publishing…">
+              Skip extras, go live
+            </Button>
+          )}
+          <Button type="submit" iconEnd="arrow-right" disabled={save.isPending}>
+            Next
+          </Button>
+        </>
       ) : template ? (
         <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
           Save template

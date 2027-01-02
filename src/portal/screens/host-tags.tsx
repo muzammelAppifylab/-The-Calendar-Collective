@@ -181,7 +181,7 @@ export function HostTags() {
           error={tags.error}
           empty={
             <EmptyState icon="user" title="Nothing here yet" action={add}>
-              Say who speaks French or knows tax, and a round-robin service can give each client the right host.
+              Say who speaks French or knows tax, and a service several hosts share can give each client the right one.
             </EmptyState>
           }
         />

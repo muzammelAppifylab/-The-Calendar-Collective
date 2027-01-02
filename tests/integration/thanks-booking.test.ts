@@ -113,7 +113,7 @@ describe.skipIf(!DATABASE_URL)('the booking behind a payment (integration, real 
     for (const someone of [other, new Browser(app, '192.0.2.70')]) {
       const theirs = await thanks(someone);
       expect(theirs.status).toBe(200);
-      expect(theirs.json).toEqual({checkout: mine.json.checkout, booking: null});
+      expect(theirs.json).toEqual({checkout: mine.json.checkout, booking: null, item: null});
       expect(JSON.stringify(theirs.json)).not.toMatch(/Consultation|meet\.example/);
     }
   });
@@ -122,6 +122,18 @@ describe.skipIf(!DATABASE_URL)('the booking behind a payment (integration, real 
     platform.status = 'open';
     await book();
     expect((await thanks(buyer)).json.booking).toMatchObject({status: 'PENDING_PAYMENT', location: {kind: 'LINK', value: null}, googleUrl: null});
+  });
+
+  it('left without paying: their own list leads back to the checkout, only while the time is kept', async () => {
+    const {id} = await book();
+    const mine = async (who = buyer) => (await who.get('/site-api/bookings/mine?when=upcoming')).json.items as {id: number; payPath: string | null}[];
+    expect(await mine()).toMatchObject([{id, payPath: `/checkout/?id=${CHECKOUT}`}]);
+    expect(await mine(other)).toEqual([]);
+    // Ran out, paid, or paid with the owner's own account (no page of ours to go back to): nothing to press.
+    for (const data of [{holdExpiresAt: new Date(Date.now() - 1000)}, {holdExpiresAt: new Date(Date.now() + 1800_000), checkoutId: null}, {status: 'CONFIRMED' as const, checkoutId: CHECKOUT, holdExpiresAt: null}]) {
+      await db.booking.update({where: {id}, data});
+      expect(await mine()).toMatchObject([{id, payPath: null}]);
+    }
   });
 
   it('paid after the time was taken: says so, with the refund owed', async () => {
@@ -134,7 +146,7 @@ describe.skipIf(!DATABASE_URL)('the booking behind a payment (integration, real 
   it('a payment that was for no booking (a membership) answers as before, with a null booking', async () => {
     platform.price = 'club-monthly';
     const res = await thanks(buyer);
-    expect(res.json).toMatchObject({checkout: {id: CHECKOUT, status: 'paid'}, booking: null});
+    expect(res.json).toMatchObject({checkout: {id: CHECKOUT, status: 'paid'}, booking: null, item: null});
   });
 
   it("the owner's own provider: the buyer gets the same booking, another account a 404, a guest a 401", async () => {

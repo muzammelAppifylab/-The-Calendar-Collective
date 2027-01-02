@@ -4,7 +4,7 @@ import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
 import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
-import {money, payPlatform, payStripe, refundPlatform, resetMoney, useStripe} from './support/money';
+import {failPlatform, money, payPlatform, payStripe, refundPlatform, resetMoney, useStripe} from './support/money';
 
 /** Packages (C39): a visit is taken with the booking, given back when it is cancelled, and the last one is never spent twice. */
 const slot = (hour = 10, days = 2) => `${addDays(new Date().toISOString().slice(0, 10), days)}T${String(hour).padStart(2, '0')}:00:00.000Z`;
@@ -81,10 +81,14 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     const [a, b] = both.map(r => (r.json.checkout as {id: string}).id);
     expect(a).toBe(b);
     expect(money.checkouts.get(a!)).toMatchObject({price: 'long-50', amountCents: 5000});
+    // The checkout page names it, for its buyer only.
+    expect((await member.get(`/site-api/checkout/${a}`)).json).toMatchObject({booking: null, item: '3 massages'});
+    expect((await new Browser(app).get(`/site-api/checkout/${a}`)).json).toMatchObject({booking: null, item: null});
     await payPlatform(a!, {tell: 3});
+    expect((await member.get(`/site-api/checkout/${a}`)).json).toMatchObject({item: null});
     expect(await db.clientPackage.count()).toBe(1);
     const mine = (await member.get('/site-api/packages/mine')).json.items as {id: number; expiresAt: string}[];
-    expect(mine).toEqual([expect.objectContaining({name: '3 massages', visits: 3, left: 3, state: 'open'})]);
+    expect(mine).toEqual([expect.objectContaining({name: '3 massages', visits: 3, left: 3, state: 'open', services: [{title: 'Massage', slug: 'massage'}]})]);
     const months = (new Date(mine[0]!.expiresAt).getTime() - Date.now()) / (30.4 * 86_400_000);
     expect(months).toBeGreaterThan(5.8);
     expect(months).toBeLessThan(6.2);
@@ -92,6 +96,13 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     // Somebody else's payment is nobody's business.
     const other = await signedIn(app, 'other@example.test', undefined, '203.0.113.4');
     for (const path of ['payment', 'payment/status']) expect((await other.get(`/site-api/packages/${path}?checkout=${a}`)).status).toBe(404);
+  });
+
+  it('a payment that failed: its checkout page leads back to the packages', async () => {
+    const checkout = ((await buy(await make())).json.checkout as {id: string}).id;
+    expect((await member.get(`/site-api/checkout/${checkout}`)).json).not.toHaveProperty('back');
+    await failPlatform(checkout);
+    expect((await member.get(`/site-api/checkout/${checkout}`)).json).toMatchObject({item: null, back: '/packages/'});
   });
 
   it('paid but never told: the next press says so instead of charging again', async () => {
@@ -128,6 +139,19 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     const twice = await Promise.all([1, 2].map(() => member.request('POST', '/site-api/bookings', {appointment: 'massage', start: slot(14), timezone: 'UTC', answers: {}, package: pack}, same)));
     expect(twice.map(r => r.status)).toEqual([201, 201]);
     expect(await left(pack)).toBe(1);
+  });
+
+  it('the visits they paid for are all bookable ahead, where a client may otherwise have one upcoming booking', async () => {
+    expect((await owner.request('PATCH', `/site-api/appointments/manage/${serviceId}`, {allowRepeat: false})).status).toBe(200);
+    const pack = await bought();
+    expect((await book(pack, {start: slot(9)})).status).toBe(201);
+    expect((await book(pack, {start: slot(11)})).status).toBe(201);
+    expect(await left(pack)).toBe(1);
+    // Without a visit the rule still holds: one they pay for, not two.
+    const paid = (hour: number) => member.post('/site-api/bookings', {appointment: 'massage', start: slot(hour), timezone: 'UTC', answers: {}});
+    const first = await paid(13);
+    await payPlatform((first.json.checkout as {id: string}).id);
+    expect(await paid(15)).toMatchObject({status: 409, json: {error: 'already_booked'}});
   });
 
   it('the last visit is never spent twice: nine bookings at once', async () => {

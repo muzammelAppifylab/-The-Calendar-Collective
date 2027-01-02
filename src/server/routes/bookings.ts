@@ -101,6 +101,7 @@ import {CHAIN_GONE, type Chain, chainMoveSlots, chainOf, chainSpan, chainStart, 
 import {chainFits, chainProblems, chainSet, chosenExtras, linksOf, visitsAt, wholeOf} from '../chains';
 import {placeAfter, placeWith} from '../pool-places';
 import {CLIENT_LOCK, lockAll, lockArgs} from '../host-locks';
+import {owedSales} from '../owed-sales';
 import {maskEmail, parseAdminFilter, adminSelect, type AdminSelectRow, userEmails, storedAnswers, answersExcerpt, staffScopeSql, adminBookingsWhere, afterBooking} from '../booking-queries';
 import {
   calendarKeysOf,
@@ -872,8 +873,9 @@ export async function insertIfFree(db: Prisma.TransactionClient, a: LiveAppointm
         SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
           ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int,
           ${b.location.kind}, ${roundRobin ? placeWith(a.id, bookingHost!, b.location) : Prisma.sql`${b.location.value}`}, ${link.id}, ${b.staff?.createdById ?? null}::int, ${b.staff?.note ?? null}, ${b.utm ? JSON.stringify(b.utm) : null}::jsonb, ${b.due?.minor ?? null}::int, ${b.due?.currency ?? null}, ${visit ? b.packageId! : null}::int, ${b.couponId ?? null}::int, ${b.textPhone ?? null}, ${b.textPhone ? now : null}::timestamptz, ${a.chosen === true}, ${b.series?.id ?? null}::int, ${b.series?.position ?? null}::smallint,
-          -- Several bookings per person allowed (or more visits of one repeat): made already released from the "one upcoming" indexes.
-          (SELECT CASE WHEN "allow_repeat" OR ${b.series?.again === true} THEN ${now}::timestamptz END FROM ap), ${b.locale ?? null}, ${now}, ${now}
+          -- Several bookings per person allowed (or more visits of one repeat, or a visit of a package they paid for): made already
+          -- released from the "one upcoming" indexes.
+          (SELECT CASE WHEN "allow_repeat" OR ${b.series?.again === true || visit !== null} THEN ${now}::timestamptz END FROM ap), ${b.locale ?? null}, ${now}, ${now}
         FROM chk WHERE ${free} ${link.gate} ${visit?.gate ?? Prisma.empty} ${coupon?.gate ?? Prisma.empty}
         RETURNING "id", "version", "status"
       ),
@@ -1815,6 +1817,7 @@ function toAdminRow(
     erased: row.erasedAt !== null,
     attending: row.attendingAt !== null,
     moveAsked: askedToMove(row),
+    tells: {cancelled: Boolean(email) && row.appointment.notifyCancelled, noShow: Boolean(email) && row.appointment.notifyNoShow},
     set: row.seriesId ? {id: row.seriesId, position: (row.seriesPosition ?? 0) + 1} : null,
   };
 }
@@ -2812,7 +2815,7 @@ export const bookingRoutes = new Hono()
     const order = when === 'upcoming' ? 'asc' : 'desc';
     const rows = await c.var.db.booking.findMany({
       where: {AND: [{userId: c.var.viewer.id!}, when === 'upcoming' ? upcoming : when === 'past' ? {NOT: upcoming} : {}, cursor ? afterBooking(order, cursor.at, cursor.id) : {}]},
-      select: viewSelect,
+      select: {...viewSelect, checkoutId: true, holdExpiresAt: true},
       orderBy: [{startsAt: order}, {id: order}],
       take: PAGE_SIZE + 1,
     });
@@ -2840,6 +2843,10 @@ export const bookingRoutes = new Hono()
         platformMeeting: view.platformMeeting,
         host: view.host,
         refund: view.refund,
+        payPath:
+          row.status === 'PENDING_PAYMENT' && row.checkoutId?.startsWith('pcs_') && row.holdExpiresAt && row.holdExpiresAt.getTime() > Date.now()
+            ? `/checkout/?id=${encodeURIComponent(row.checkoutId)}`
+            : null,
       };
     });
     c.header('Cache-Control', 'private, no-store');
@@ -2995,7 +3002,7 @@ export const bookingRoutes = new Hono()
     });
     const page = rows.slice(0, PAGE_SIZE);
     // Bookers and hosts in ONE read (a host's email is never sent: only their name).
-    const users = await userEmails(db, [...page.map(r => r.userId), ...page.flatMap(r => r.hosts.map(h => h.hostId))], fullEmails);
+    const users = await userEmails(db, [...page.map(r => r.userId), ...page.flatMap(r => r.hosts.map(h => h.hostId))], true);
     const names = new Map([...users].map(([id, u]) => [id, u.name]));
     const last = page.at(-1);
     const answer: BookingsPage = {
@@ -3026,8 +3033,9 @@ export const bookingRoutes = new Hono()
 
   // What waits for staff, each counted to 100 at most: ONE statement, the refunds on their partial index.
   .get('/admin/attention', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
+    const {db} = c.var;
     const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_READ);
-    const [row] = await c.var.db.$queryRaw<{refunds: number; hostless: number; requests: number}[]>`
+    const [row] = await db.$queryRaw<{refunds: number; hostless: number; requests: number}[]>`
       SELECT
         (SELECT count(*) FROM (SELECT 1 FROM "bookings" b WHERE b."needs_refund" AND ${scope} LIMIT 100) x)::int AS refunds,
         (SELECT count(*) FROM (
@@ -3042,7 +3050,7 @@ export const bookingRoutes = new Hono()
         (SELECT count(*) FROM (
           SELECT 1 FROM "bookings" b WHERE b."status" = 'PENDING_APPROVAL' AND b."hold_expires_at" > now() AND ${scope} LIMIT 100) x)::int AS requests`;
     c.header('Cache-Control', 'private, no-store');
-    return c.json({refunds: row?.refunds ?? 0, hostless: row?.hostless ?? 0, requests: row?.requests ?? 0} satisfies BookingAttention);
+    return c.json({refunds: row?.refunds ?? 0, hostless: row?.hostless ?? 0, requests: row?.requests ?? 0, sales: (await can(c, PERMISSIONS.PAYMENTS_MANAGE)) ? await owedSales(db) : []} satisfies BookingAttention);
   })
 
   // Before somebody's account is suspended: the bookings and services they leave behind.
@@ -3057,7 +3065,7 @@ export const bookingRoutes = new Hono()
           // A request that offers several times keeps none of them: it has a host, but no time of theirs yet.
           OR: [{status: {in: ['CONFIRMED', 'PENDING_APPROVAL']}, hosts: {some: {hostId: userId, active: true}}}, {status: 'PENDING_APPROVAL', hostId: userId}],
         },
-        select: {id: true, startsAt: true, firstName: true, lastName: true, appointment: {select: {title: true}}},
+        select: {id: true, status: true, startsAt: true, firstName: true, lastName: true, appointment: {select: {title: true}}},
         orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
         take: 100,
       }),
@@ -3066,6 +3074,7 @@ export const bookingRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const answer: HostLeaving = {
       upcoming: rows.length,
+      requests: rows.filter(r => r.status === 'PENDING_APPROVAL').length,
       next: rows.slice(0, 5).map(r => ({id: r.id, startsAt: r.startsAt.toISOString(), name: [r.firstName, r.lastName].filter(Boolean).join(' ') || 'A client', title: r.appointment.title})),
       services,
     };
@@ -3454,7 +3463,7 @@ export const bookingRoutes = new Hono()
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     const me = c.var.viewer.id!;
-    const users = await userEmails(db, [row.userId, row.createdById, row.duePaidById, ...row.hosts.map(h => h.hostId)], fullEmails);
+    const users = await userEmails(db, [row.userId, row.createdById, row.duePaidById, ...row.hosts.map(h => h.hostId)], true);
     const names = new Map([...users].map(([id, u]) => [id, u.name]));
     // An email answer is as private as the invitee's address: masked unless the viewer may see emails.
     const answers = storedAnswers(row.answers).map(a =>

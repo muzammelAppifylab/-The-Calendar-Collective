@@ -7,7 +7,7 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {hostCalendarsQuery} from '../queries';
 import {ago, useMe} from '../shared';
-import {Badge, Button, Card, Checkbox, Drawer, ErrorNote, Field, LoadingBlock, Notice, useConfirm, useForm, useToast} from '../ui';
+import {Badge, Button, Card, Checkbox, Drawer, ErrorNote, Field, FormGroup, LoadingBlock, Notice, useConfirm, useForm, useToast} from '../ui';
 
 /**
  * A host's calendars, on the Availability screen (`/site-api/calendars`): up to five, Google ones shared with the site's own
@@ -32,33 +32,35 @@ const general = (error: Error | null) => (error && !(error instanceof ApiError &
 function TurnOn({connection, owner}: {connection: CalendarConnection; owner: boolean}) {
   if (!owner) return <p className="muted">Google Calendar isn’t turned on for this site yet. The site’s owner can turn it on from this screen. A private calendar link works without it.</p>;
   return (
-    <div className="form-stack">
-      {connection.state === 'invalid' && (
-        <Notice tone="warning" title="The key doesn’t look right">
-          Paste the whole file Google gave you into <code>{connection.secretName}</code>, from the first {'{'} to the last {'}'}.
-        </Notice>
-      )}
-      <ol className="calendar-steps">
-        <li>
-          In the{' '}
-          <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener noreferrer">
-            Google Cloud console
-          </a>
-          , make a project and turn on the Google Calendar API.
-        </li>
-        <li>
-          Under{' '}
-          <a href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener noreferrer">
-            Service accounts
-          </a>
-          , create one. Open it, then Keys, Add key, JSON. A file downloads.
-        </li>
-        <li>
-          On this app’s Secrets page in the dashboard where you manage this site, add <code>{connection.secretName}</code> and paste everything in that file. Never paste it anywhere else.
-        </li>
-      </ol>
-      <p className="muted">You do this once. Then each host connects the calendar of the address they sign in with here. Any other calendar, you or an admin connect for them.</p>
-    </div>
+    <FormGroup title="Set up Google Calendar" summary="Once for the whole site, about ten minutes. It also puts new bookings into the calendar." invalid={connection.state === 'invalid'}>
+      <div className="form-stack">
+        {connection.state === 'invalid' && (
+          <Notice tone="warning" title="The key doesn’t look right">
+            Paste the whole file Google gave you into <code>{connection.secretName}</code>, from the first {'{'} to the last {'}'}.
+          </Notice>
+        )}
+        <ol className="calendar-steps">
+          <li>
+            In the{' '}
+            <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener noreferrer">
+              Google Cloud console
+            </a>
+            , make a project and turn on the Google Calendar API.
+          </li>
+          <li>
+            Under{' '}
+            <a href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener noreferrer">
+              Service accounts
+            </a>
+            , create one. Open it, then Keys, Add key, JSON. A file downloads.
+          </li>
+          <li>
+            On this app’s Secrets page in the dashboard where you manage this site, add <code>{connection.secretName}</code> and paste everything in that file. Never paste it anywhere else.
+          </li>
+        </ol>
+        <p className="muted">You do this once. Then each host connects the calendar of the address they sign in with here. Any other calendar, you or an admin connect for them.</p>
+      </div>
+    </FormGroup>
   );
 }
 
@@ -406,7 +408,6 @@ export function HostCalendarsCard({hostId, readOnly}: {hostId: number | null; re
           )}
           {googles.length > 0 && !googles.some(c => c.addsBookings) && <p className="muted">New bookings aren’t added to any calendar. To choose one, open its settings.</p>}
           {googles.length > 0 && <p className="muted">Move a booking here, not in Google Calendar: the client only hears about changes made here. An event marked “Free” doesn’t block bookings.</p>}
-          {data.state !== 'ready' && !readOnly && <TurnOn connection={data} owner={Boolean(me.data?.viewer.platformOwner)} />}
           {!readOnly && (
             <div className="form-actions">
               {data.state === 'ready' && (
@@ -420,6 +421,7 @@ export function HostCalendarsCard({hostId, readOnly}: {hostId: number | null; re
               {fullUp && <span className="muted">{`At most ${L.calendars}. Disconnect one first.`}</span>}
             </div>
           )}
+          {data.state !== 'ready' && !readOnly && <TurnOn connection={data} owner={Boolean(me.data?.viewer.platformOwner)} />}
         </div>
       )}
       {!readOnly && data?.shareWith && <GoogleDrawer key={own} open={open === 'google'} onClose={() => setOpen(null)} hostId={hostId} shareWith={data.shareWith} anyAddress={data.anyAddress} own={own} onDone={keep} />}

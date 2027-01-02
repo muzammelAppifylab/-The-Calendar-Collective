@@ -273,6 +273,10 @@ describe.skipIf(!DATABASE_URL)('user journeys (integration, real Postgres)', () 
     expect([(await row(a)).status, (await row(b)).status, (await row(other)).status]).toEqual(['CANCELLED', 'CANCELLED', 'CONFIRMED']);
     expect(mailTo(MARIA, 'Cancelled')).toHaveLength(1);
     expect(mailTo('two@example.test', 'Cancelled')).toHaveLength(1);
+    // The host hears of the session once, with everybody on it.
+    const toHost = mailTo(SARA, 'Cancelled');
+    expect(toHost).toHaveLength(1);
+    expect(toHost[0]!.text).toMatch(/for everybody, 3 bookings/);
     expect((await sara.post(`/site-api/bookings/admin/${a}/cancel-session`)).status).toBe(409);
     expect((await book(visitor())).status).toBe(201);
   });

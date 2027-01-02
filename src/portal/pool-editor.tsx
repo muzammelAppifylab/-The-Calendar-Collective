@@ -138,8 +138,8 @@ export function PoolEditor({
   const total = pool.reduce((sum, h) => sum + (h.active && turns(h) && shareOk(h) ? shareOf(h) : 0), 0);
   let words: ReactNode = 'Clients see a time only when every host is free; all of them join the meeting.';
   if (assignment === 'COLLECTIVE' && choose.min) words = 'Clients see a time when everyone they chose is free; those hosts join the meeting.';
-  if (beside) words = 'Clients see a time when everyone who is always there is free, and one of the others; the meeting goes to them together. Changing who is in the pool starts the counts over.';
-  else if (rotating) words = 'Clients see a time when any host is free; the meeting goes to one of them. Changing who is in the pool starts the counts over.';
+  if (beside) words = 'Clients see a time when everyone who is always there is free, and one of the others; the meeting goes to them together. Changing the hosts starts the counts over.';
+  else if (rotating) words = 'Clients see a time when any host is free; the meeting goes to one of them. Changing the hosts starts the counts over.';
 
   return (
     <>

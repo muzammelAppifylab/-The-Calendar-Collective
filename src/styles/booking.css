@@ -764,7 +764,6 @@
 
 /* Dot + icon + word, never colour alone:
    <span class="booking-status" data-status="confirmed">
-     <span class="booking-status-dot" aria-hidden="true"></span>
      <svg class="booking-status-icon" aria-hidden="true">…</svg> Confirmed
    </span>
    data-status: confirmed | pending | cancelled | no-show */
@@ -783,14 +782,6 @@
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
-}
-
-.booking-status-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 .booking-status-icon {
@@ -898,6 +889,12 @@
 .confirm-mark.is-pending {
   background: var(--warning-soft);
   color: var(--warning);
+}
+
+/* A letter instead of the check: the email has the answer. */
+.confirm-mark:not(.is-mail) > .confirm-letter,
+.confirm-mark.is-mail > :not(.confirm-letter) {
+  display: none;
 }
 
 /* The check draws in once: <path class="confirm-check" pathLength="1">. */

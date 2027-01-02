@@ -38,5 +38,5 @@ export const scripts: Same<typeof source> = {
   'event.get': 'Garantir meu ingresso',
   'event.pay': 'Ir para o pagamento',
   'event.check': 'Confira seu e-mail.',
-  'event.checkLede': 'Se {email} ainda não tinha ingresso, agora tem um. Se já tinha seus ingressos, nada foi acrescentado. Nos dois casos, enviamos os ingressos para esse e-mail.',
+  'event.checkLede': 'Seu ingresso está a caminho de {email}. Se esse endereço já tinha seus ingressos, o e-mail os mostra de novo e nada foi acrescentado.',
 };
